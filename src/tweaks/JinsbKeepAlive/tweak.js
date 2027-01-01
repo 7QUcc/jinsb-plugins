@@ -1,8 +1,10 @@
-// JinsbKeepAlive (jinsb 后台保活) - runs resident inside SpringBoard
-// Three-layer protection for jinsb on iOS 27:
-//  1. Prevent swipe-to-kill in App Switcher (hooks SBDeviceApplicationSceneHandle prefersKillingInSwitcherDisabled).
-//  2. Acquire & retain RBSAssertion on jinsb's PID to stop iOS from suspending/throttling jinsb in background.
-//  3. Watchdog timer that silently relaunches jinsb in background if iOS ever terminates it under memory pressure.
+// JinsbKeepAlive v1.1.0 (jinsb 后台保活 - 锁屏休眠省电版) - runs resident inside SpringBoard
+// Power-efficient three-layer protection for jinsb on iOS 27:
+//  1. Zero-overhead passive hook: prevents swipe-to-kill in App Switcher at all times.
+//  2. Awake-only RBSAssertion: keeps jinsb responsive while unlocked, automatically releases on screen lock
+//     so iOS can enter deep CPU sleep without battery drain!
+//  3. Event-driven lock/unlock + gentle awake watchdog: pauses all timers while locked; instantly verifies
+//     and restores jinsb on unlock.
 
 let active = true;
 let detectedBid = null;
@@ -11,19 +13,30 @@ let heldAssertion = null;
 let heldPid = 0;
 let lastRelaunchAt = 0;
 let stopTimer = null;
+let lockSeq = 0;
+let isLockedCached = false;
 
 const safe = (where, fn) => { try { return fn(); } catch (e) { log(where + ": " + e); return null; } };
 const boolPref = (k, d) => { const v = pref(k); return v === null || v === undefined ? d : !!v; };
 const strPref = (k, d) => { const v = pref(k); return v === null || v === undefined ? d : String(v).trim(); };
-const numPref = (k, d) => { const n = Number(pref(k)); return Number.isFinite(n) && n >= 10 ? n : d; };
+const numPref = (k, d) => { const n = Number(pref(k)); return Number.isFinite(n) && n >= 15 ? n : d; };
 
-// BKSProcessAssertion flags (same proven constants used in jinsb MilkyWay)
+// BKSProcessAssertion flags (proven on iOS 27)
 const BKS_PREVENT_SUSPEND = 1 << 0;
 const BKS_PREVENT_THROTTLE = 1 << 1;
-const BKS_ALLOW_IDLE_SLEEP = 1 << 2;
 const BKS_WANTS_FG_PRIORITY = 1 << 3;
 const BKS_PREVENT_THROTTLE_UI = 1 << 5;
 const BKS_REASON_BACKGROUND_UI = 19;
+
+function isScreenLocked() {
+  return safe("lockState", () => {
+    const mgr = cls("SBLockScreenManager").sharedInstance();
+    if (!mgr) return false;
+    if (mgr.respondsToSelector_("isUILocked")) return !!mgr.isUILocked();
+    if (mgr.respondsToSelector_("isLockScreenVisible")) return !!mgr.isLockScreenVisible();
+    return false;
+  }) === true;
+}
 
 function findJinsbBundleID(forceScan) {
   const custom = strPref("bundleId", "");
@@ -68,13 +81,14 @@ function getAppPid(bid) {
   }) || 0;
 }
 
-function releaseAssertion() {
+function releaseAssertion(reason) {
   if (!heldAssertion) return;
   safe("releaseAssertion", () => {
     if (heldAssertion.respondsToSelector_("invalidate")) heldAssertion.invalidate();
   });
   heldAssertion = null;
   heldPid = 0;
+  if (reason) log("已释放防冻结锁（" + reason + "）");
 }
 
 function acquireAssertionForPid(pid, bid) {
@@ -86,68 +100,98 @@ function acquireAssertionForPid(pid, bid) {
     const TargetCls = cls("RBSTarget");
     const AttrCls = cls("RBSLegacyAttribute");
     const AssertCls = cls("RBSAssertion");
-    if (!TargetCls || !AttrCls || !AssertCls) {
-      log("系统缺少 RBSAssertion 类，跳过防冻结锁");
-      return;
-    }
+    if (!TargetCls || !AttrCls || !AssertCls) return;
+
     const target = TargetCls.targetWithPid_(pid);
     const flags = BKS_PREVENT_SUSPEND | BKS_PREVENT_THROTTLE | BKS_WANTS_FG_PRIORITY | BKS_PREVENT_THROTTLE_UI;
     const attr = AttrCls.attributeWithReason_flags_(BKS_REASON_BACKGROUND_UI, flags);
-    const assertion = AssertCls.alloc().initWithExplanation_target_attributes_("JinsbKeepAlive holding background process", target, [attr]);
-    const ok = assertion.acquireWithError_(null);
-    if (ok) {
+    const assertion = AssertCls.alloc().initWithExplanation_target_attributes_("JinsbKeepAlive awake guard", target, [attr]);
+    if (assertion.acquireWithError_(null)) {
       heldAssertion = assertion;
       heldPid = pid;
-      log("已为 jinsb (PID " + pid + ", " + bid + ") 加上防冻结保活锁");
-    } else {
-      log("防冻结保活锁申请失败 (PID " + pid + ")");
+      log("亮屏保活锁已生效 (PID " + pid + ")");
     }
   });
 }
 
+function stopWatcher() {
+  if (stopTimer) { stopTimer(); stopTimer = null; }
+}
+
+function startWatcher() {
+  stopWatcher();
+  if (!active) return;
+  if (boolPref("sleepOnLock", true) && isLockedCached) return;
+  stopTimer = every(numPref("checkInterval", 45), checkOnce);
+}
+
 function checkOnce() {
   if (!active) return;
+  if (boolPref("sleepOnLock", true) && isScreenLocked()) {
+    // Safety net: ensure completely idle while locked
+    stopWatcher();
+    releaseAssertion("锁屏休眠");
+    return;
+  }
+
   const bid = findJinsbBundleID();
   if (!bid) return;
 
   const pid = getAppPid(bid);
   if (pid > 0) {
-    if (boolPref("holdAssertion", true)) {
-      acquireAssertionForPid(pid, bid);
-    } else {
-      releaseAssertion();
-    }
+    if (boolPref("holdAssertion", true)) acquireAssertionForPid(pid, bid);
+    else releaseAssertion();
     return;
   }
 
-  // Not running right now
   releaseAssertion();
   if (!boolPref("autoRelaunch", true)) return;
 
   const now = Date.now();
-  // Cooldown: at least 60 seconds between auto relaunches to avoid battery drain loops
   if (now - lastRelaunchAt < 60000) return;
   lastRelaunchAt = now;
 
   safe("relaunch", () => {
-    log("检测到 jinsb 已退出，正在后台静默拉起: " + bid);
+    log("检测到 jinsb 已退出，亮屏静默拉起: " + bid);
     cls("UIApplication").sharedApplication().launchApplicationWithIdentifier_suspended_(bid, true);
     after(3, () => {
       if (!active || !boolPref("holdAssertion", true)) return;
+      if (boolPref("sleepOnLock", true) && isScreenLocked()) return;
       const newPid = getAppPid(bid);
       if (newPid > 0) acquireAssertionForPid(newPid, bid);
     });
   });
 }
 
-function restartWatcher() {
-  if (stopTimer) { stopTimer(); stopTimer = null; }
+function handleLockChange() {
   if (!active) return;
-  const interval = numPref("checkInterval", 20);
-  stopTimer = every(interval, checkOnce);
+  const locked = isScreenLocked();
+  isLockedCached = locked;
+  const seq = ++lockSeq;
+
+  if (!boolPref("sleepOnLock", true)) {
+    if (!stopTimer) startWatcher();
+    return;
+  }
+
+  if (locked) {
+    // Delay 5s so brief screen-off/quick-check doesn't churn assertions
+    after(5, () => {
+      if (!active || seq !== lockSeq || !isScreenLocked()) return;
+      stopWatcher();
+      releaseAssertion("锁屏休眠省电");
+    });
+  } else {
+    // Unlocked: immediately restore protection & awake watcher
+    after(0.8, () => {
+      if (!active || seq !== lockSeq || isScreenLocked()) return;
+      checkOnce();
+      startWatcher();
+    });
+  }
 }
 
-// Layer 1: Prevent accidental swipe-to-kill in App Switcher (proven on iOS 27.0.1)
+// Layer 1: Zero-overhead passive hook to block accidental swipe-to-kill in App Switcher
 hook("SBDeviceApplicationSceneHandle", "prefersKillingInSwitcherDisabled", (self, orig) => {
   if (active && boolPref("preventSwipeKill", true)) {
     const bid = findJinsbBundleID();
@@ -160,30 +204,39 @@ hook("SBDeviceApplicationSceneHandle", "prefersKillingInSwitcherDisabled", (self
   return orig();
 });
 
+// Pure event-driven lock/unlock listener (zero polling while locked!)
+if (typeof onPost === "function") {
+  onPost("com.apple.springboard.lockstate", () => {
+    after(0.25, handleLockChange);
+  });
+}
+
 after(2, () => {
   if (!active) return;
-  checkOnce();
-  restartWatcher();
+  isLockedCached = isScreenLocked();
+  findJinsbBundleID(true);
+  if (!boolPref("sleepOnLock", true) || !isLockedCached) {
+    checkOnce();
+    startWatcher();
+  }
+  log("jinsb 后台保活 v1.1.0 已启动（锁屏自动休眠）");
 });
 
 onPrefs(() => {
-  detectedBid = null; // re-evaluate if user edited bundleId
+  detectedBid = null;
   searchedOnce = false;
   if (!active) return;
   findJinsbBundleID(true);
-  checkOnce();
-  restartWatcher();
+  handleLockChange();
 });
 
 onSwitch(on => {
   active = !!on;
+  lockSeq++;
   if (!active) {
-    if (stopTimer) { stopTimer(); stopTimer = null; }
-    releaseAssertion();
-    log("jinsb 后台保活已暂停");
+    stopWatcher();
+    releaseAssertion("插件已关闭");
   } else {
-    checkOnce();
-    restartWatcher();
-    log("jinsb 后台保活已恢复");
+    handleLockChange();
   }
 });

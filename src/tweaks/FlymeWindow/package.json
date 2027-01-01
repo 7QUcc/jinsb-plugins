@@ -1,10 +1,10 @@
 {
   "id": "com.xiaochen.flymewindow",
   "name": "魅族自由小窗",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "author": "xiaochen",
   "section": "Multitasking",
-  "description": "正宗魅族风右下角扇形选应用 + 全新毛玻璃大圆角小窗（右上角清晰三图标、左下/右下角等比缩放拉大全屏、全套 120Hz 弹簧动画与贴边气泡）。",
+  "description": "零后台空转低功耗版：正宗魅族扇形选应用 + 高颜值毛玻璃小窗 + 底角等比缩放拉大全屏 + 120Hz 弹簧动画 + 锁屏自动清理闲置小窗。",
   "prefs": [
     {
       "key": "pinnedApps",
@@ -21,7 +21,7 @@
     },
     {
       "key": "showHint",
-      "title": "边缘显示半透明引导小细条（可轻点呼出扇形）",
+      "title": "边缘显示半透明引导小细条（关掉最省电，仍可盲划）",
       "kind": "switch",
       "default": true
     },
@@ -49,7 +49,7 @@
     },
     {
       "key": "dragToFullscreen",
-      "title": "拽底角拉大超 88% 屏宽时松手自动变真全屏",
+      "title": "拽底角拉大超 86% 屏宽时松手自动变真全屏",
       "kind": "switch",
       "default": true
     },
@@ -66,8 +66,23 @@
       "default": true
     },
     {
+      "key": "lockAutoClose",
+      "title": "锁屏超时自动关闭闲置小窗/气泡（防后台偷电）",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "lockCloseMinutes",
+      "title": "锁屏后自动清理延迟（分钟）",
+      "kind": "slider",
+      "default": 3,
+      "min": 1,
+      "max": 30,
+      "step": 1
+    },
+    {
       "kind": "note",
-      "title": "使用提示：右下角斜划展开扇形选应用；小窗顶部居中横条可拖动，右上角图标依次为【贴边气泡】【展开全屏】【关闭】；按住左下角或右下角可等比缩放，拉大松手自动变全屏。需同时开启 jinsb 自带的 MilkyWay。"
+      "title": "低功耗说明：已彻底移除全部后台定时轮询，平时 0 空转不卡游戏；仅在手指触碰屏幕角落或屏幕旋转时按需响应。需配合开启 jinsb 自带的 MilkyWay。"
     }
   ]
 }

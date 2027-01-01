@@ -1,37 +1,43 @@
 {
   "id": "com.xiaochen.jinsbkeepalive",
   "name": "jinsb 后台保活",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "xiaochen",
   "section": "System",
-  "description": "驻留桌面为 jinsb 提供三重守护：防多任务划掉误杀、后台防系统冻结锁、意外退出自动静默拉起。",
+  "description": "锁屏自动休眠省电版：防多任务划掉误杀 + 亮屏防冻结保活 + 锁屏自动释放锁让手机深度休眠 + 解锁自动恢复。",
   "prefs": [
     {
+      "key": "sleepOnLock",
+      "title": "锁屏自动松开防冻结锁并停止巡检（大幅省电，推荐）",
+      "kind": "switch",
+      "default": true
+    },
+    {
       "key": "preventSwipeKill",
-      "title": "防后台卡片上滑误杀 jinsb",
+      "title": "防后台卡片上滑误杀 jinsb（零耗电，全程生效）",
       "kind": "switch",
       "default": true
     },
     {
       "key": "holdAssertion",
-      "title": "后台防冻结锁（保持 MilkyWay 等插件流畅）",
+      "title": "亮屏时持有防冻结锁（保持小窗等插件流畅）",
       "kind": "switch",
       "default": true
     },
     {
       "key": "autoRelaunch",
-      "title": "检测到意外退出后自动后台静默拉起",
+      "title": "亮屏检测到意外退出后自动后台拉起",
       "kind": "switch",
       "default": true
     },
     {
       "key": "checkInterval",
-      "title": "保活巡检间隔（秒）",
+      "title": "亮屏巡检间隔（秒，越大越省电）",
       "kind": "slider",
-      "default": 20,
-      "min": 10,
-      "max": 120,
-      "step": 5
+      "default": 45,
+      "min": 15,
+      "max": 180,
+      "step": 15
     },
     {
       "key": "bundleId",
@@ -41,7 +47,7 @@
     },
     {
       "kind": "note",
-      "title": "提示：请在系统「设置 > 通用 > 后台 App 刷新」中为 jinsb 开启权限，效果更稳。"
+      "title": "省电原理：锁屏 5 秒后自动释放防冻结锁并暂停巡检，让芯片彻底进深度休眠；解锁亮屏瞬间自动恢复保活。"
     }
   ]
 }

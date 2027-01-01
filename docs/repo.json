@@ -5,23 +5,23 @@
   {
    "id": "com.xiaochen.flymewindow",
    "name": "魅族自由小窗",
-   "version": "1.2.1",
+   "version": "1.2.2",
    "author": "xiaochen",
-   "description": "正宗魅族风右下角扇形选应用 + 全新毛玻璃大圆角小窗（右上角清晰三图标、左下/右下角等比缩放拉大全屏、全套 120Hz 弹簧动画与贴边气泡）。",
+   "description": "零后台空转低功耗版：正宗魅族扇形选应用 + 高颜值毛玻璃小窗 + 底角等比缩放拉大全屏 + 120Hz 弹簧动画 + 锁屏自动清理闲置小窗。",
    "section": "Multitasking",
-   "file": "packages/com.xiaochen.flymewindow-1.2.1.json",
-   "sha256": "e584b111a63e66f0de461d5f14b0f466ee78eab962984b5e856726744451a739",
+   "file": "packages/com.xiaochen.flymewindow-1.2.2.json",
+   "sha256": "26688b8756d7820ce2ad815f0109b9d46f3c7cfecc5d177d33e2762dd4be4f4f",
    "icon": "icons/com.xiaochen.flymewindow.png"
   },
   {
    "id": "com.xiaochen.jinsbkeepalive",
    "name": "jinsb 后台保活",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "author": "xiaochen",
-   "description": "驻留桌面为 jinsb 提供三重守护：防多任务划掉误杀、后台防系统冻结锁、意外退出自动静默拉起。",
+   "description": "锁屏自动休眠省电版：防多任务划掉误杀 + 亮屏防冻结保活 + 锁屏自动释放锁让手机深度休眠 + 解锁自动恢复。",
    "section": "System",
-   "file": "packages/com.xiaochen.jinsbkeepalive-1.0.0.json",
-   "sha256": "b0cbdfa0c0befb6e77f07f6fa1554de3060ab7d44764466b7d59baf669ccd1f1",
+   "file": "packages/com.xiaochen.jinsbkeepalive-1.1.0.json",
+   "sha256": "554473f350ec3d37666004f19db68d07c51680c8f576ca181b1be9ae58751fb7",
    "icon": "icons/com.xiaochen.jinsbkeepalive.png"
   },
   {
