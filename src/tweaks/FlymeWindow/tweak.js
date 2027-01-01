@@ -1,4 +1,4 @@
-// FlymeWindow v1.3.3 (魅族自由小窗 - 精准置顶与横屏适配版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.3.4 (魅族自由小窗 - 横屏游戏全穿透版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Performance & Feel Overhaul:
 //  1. Lower, tighter bottom-corner ergonomics: edge hint bar defaults near true bottom-right (configurable slider),
 //     and the Fan Dock sits lower & snugger to the corner for effortless one-thumb reach.
@@ -1964,12 +1964,38 @@ function closeGrid() {
 let GestureCls = null, gestureDelegate = null, sysGestures = [], hintWin = null, hintContent = null;
 let dragSide = 1, dragOrient = 1;
 
-// Uses cached fanOrient during 120Hz finger drag -> ZERO FBScene queries while sliding!
+let lastRejectLog = 0;
+
 function fingerInFanInterface(g) {
   const s = cls("UIScreen").mainScreen();
   const v = g.view();
   const fixedPt = v.convertPoint_toCoordinateSpace_(g.locationInView_(v), s.fixedCoordinateSpace());
   return fixedPointToInterface(fixedPt, fanOrient);
+}
+
+function handleFanPanGesture(g, side, knownOrient) {
+  const st = Number(g.state());
+  if (st === 1) {
+    haptic(1);
+    openFan(side, knownOrient);
+  } else if (st === 2 && fanOpen) {
+    safe("fanMove", () => {
+      const [fx, fy] = fingerInFanInterface(g);
+      highlightFanSlot(hitTestFan(fx, fy));
+    });
+  } else if ((st === 3 || st === 4) && fanOpen) {
+    safe("fanEnd", () => {
+      const [fx, fy] = fingerInFanInterface(g);
+      const hit = hitTestFan(fx, fy);
+      if (hit >= 0) {
+        activateFanSlot(fanItems[hit].idx);
+      } else {
+        const distFromCorner = Math.hypot(fx - fanAnchor[0], fy - fanAnchor[1]);
+        if (distFromCorner < 58) closeFan();
+        else { highlightFanSlot(-1); updateFanPill("轻点图标打开小窗", true); }
+      }
+    });
+  }
 }
 
 function setupCornerGesture() {
@@ -1987,7 +2013,7 @@ function setupCornerGesture() {
 
           // Ultra-fast O(1) corner pre-check: 98% of touches exit immediately with 0 scene queries!
           const baseHot = numPref("hotzone", 80);
-          const maxEdge = Math.max(116, baseHot + 30);
+          const maxEdge = Math.max(120, baseHot + 34);
           const [UW, UH] = uprightSize();
           const locV = g.locationInView_(v);
           const fixedSpace = s.fixedCoordinateSpace();
@@ -2000,9 +2026,8 @@ function setupCornerGesture() {
           const o = orientation();
           const [W, H] = o >= 3 ? [UH, UW] : [UW, UH];
           const [x, y] = fixedPointToInterface(fixedPt, o);
-          // Generous corner hotzone in landscape to work smoothly around curved bezel & game HUD
-          const hotW = o >= 3 ? Math.max(baseHot, 114) : baseHot;
-          const hotH = o >= 3 ? Math.max(baseHot + 18, 110) : Math.max(96, baseHot + 20);
+          const hotW = o >= 3 ? Math.max(baseHot, 118) : baseHot;
+          const hotH = o >= 3 ? Math.max(baseHot + 20, 114) : Math.max(96, baseHot + 20);
 
           if (o !== lastTrackedOrient) {
             lastTrackedOrient = o;
@@ -2017,49 +2042,49 @@ function setupCornerGesture() {
           const inLeft = allowLeft && x <= hotW && y >= H - hotH;
           if (!inRight && !inLeft) return false;
 
-          // Convert velocity accurately into fixedCoordinateSpace via two-point transform (100% immune to v's own rotation!)
+          // Use BOTH translationInView_ and velocityInView_ (on 120Hz screens first-tick velocity can be [0,0] while translation is non-zero!)
+          const trV = g.translationInView_(v);
           const velV = g.velocityInView_(v);
-          const fixedPt2 = v.convertPoint_toCoordinateSpace_(
-            [Number(locV[0]) + Number(velV[0]) * 0.05, Number(locV[1]) + Number(velV[1]) * 0.05],
-            fixedSpace
-          );
-          const fixedVel = [(Number(fixedPt2[0]) - fx) * 20, (Number(fixedPt2[1]) - fy) * 20];
-          const [vx, vy] = fixedVecToInterface(fixedVel, o);
-          const ax = Math.abs(vx), ay = Math.abs(vy);
+          const useTr = Math.hypot(Number(trV[0]), Number(trV[1])) >= 4;
+          const rawDx = useTr ? Number(trV[0]) : Number(velV[0]) * 0.05;
+          const rawDy = useTr ? Number(trV[1]) : Number(velV[1]) * 0.05;
 
-          // Relax diagonal check slightly in landscape so thumb flicks from the bottom corner always catch
-          const minSpeed = o >= 3 ? 38 : 50;
-          const minRatio = o >= 3 ? 0.18 : 0.22;
-          if (vy >= -minSpeed) return false;
-          if (ax < ay * minRatio || ay < ax * minRatio) return false;
-          if (inRight && vx < -minSpeed) { dragSide = 1; dragOrient = o; return true; }
-          if (inLeft && vx > minSpeed) { dragSide = 0; dragOrient = o; return true; }
+          const fixedPt2 = v.convertPoint_toCoordinateSpace_([Number(locV[0]) + rawDx, Number(locV[1]) + rawDy], fixedSpace);
+          const fixedDelta = [Number(fixedPt2[0]) - fx, Number(fixedPt2[1]) - fy];
+          const [dx, dy] = fixedVecToInterface(fixedDelta, o);
+          const ax = Math.abs(dx), ay = Math.abs(dy);
+
+          // In landscape games, accept inward swipe from bottom-right edge even if slightly flatter (mostly left or diagonal up-left)
+          const minMove = o >= 3 ? 3 : 4;
+          if (o >= 3) {
+            if (inRight && dx < -minMove && dy <= 14) { dragSide = 1; dragOrient = o; return true; }
+            if (inLeft && dx > minMove && dy <= 14) { dragSide = 0; dragOrient = o; return true; }
+          } else {
+            if (dy < -minMove && ax >= ay * 0.20 && ay >= ax * 0.20) {
+              if (inRight && dx < -minMove) { dragSide = 1; dragOrient = o; return true; }
+              if (inLeft && dx > minMove) { dragSide = 0; dragOrient = o; return true; }
+            }
+          }
+
+          if (o >= 3 && Date.now() - lastRejectLog > 2500) {
+            lastRejectLog = Date.now();
+            log("横屏角落划动未命中: o=" + o + " pt=" + Math.round(x) + "," + Math.round(y) + " d=" + Math.round(dx) + "," + Math.round(dy));
+          }
           return false;
         }) === true;
       }],
       "fw_cornerPan:": ["v24@0:8@16", (self, orig, g) => {
+        handleFanPanGesture(g, dragSide, dragOrient);
+      }],
+      // Direct pan on hintWin (UIWindow level 1099): 100% bypasses full-screen game Edge Deferring!
+      "fw_hintPan:": ["v24@0:8@16", (self, orig, g) => {
+        if (!active) return;
         const st = Number(g.state());
         if (st === 1) {
-          haptic(1);
-          openFan(dragSide, dragOrient);
-        } else if (st === 2 && fanOpen) {
-          safe("fanMove", () => {
-            const [fx, fy] = fingerInFanInterface(g);
-            highlightFanSlot(hitTestFan(fx, fy));
-          });
-        } else if ((st === 3 || st === 4) && fanOpen) {
-          safe("fanEnd", () => {
-            const [fx, fy] = fingerInFanInterface(g);
-            const hit = hitTestFan(fx, fy);
-            if (hit >= 0) {
-              activateFanSlot(fanItems[hit].idx);
-            } else {
-              const distFromCorner = Math.hypot(fx - fanAnchor[0], fy - fanAnchor[1]);
-              if (distFromCorner < 58) closeFan();
-              else { highlightFanSlot(-1); updateFanPill("轻点图标打开小窗", true); }
-            }
-          });
+          dragSide = strPref("corner", "右下角") === "左下角" ? 0 : 1;
+          dragOrient = orientation();
         }
+        handleFanPanGesture(g, dragSide, dragOrient);
       }],
       "fw_hintTap:": ["v24@0:8@16", () => {
         if (!active) return;
@@ -2084,7 +2109,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.3.3 精准置顶版已就绪");
+      log("魅族自由小窗 v1.3.4 横屏全穿透版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
@@ -2105,12 +2130,13 @@ function updateEdgeHint(forceOrient) {
     lastTrackedOrient = o;
     const [W, H] = screenSizeFor(o);
     const isLeft = strPref("corner", "右下角") === "左下角";
-    const hw = 14, hh = o >= 3 ? 42 : 48;
+    // Generous 18pt edge touch target so swiping directly on the edge strip ALWAYS fires in landscape games!
+    const hw = o >= 3 ? 20 : 16;
+    const hh = o >= 3 ? 64 : 52;
     const bottomOff = numPref("hintBottomOffset", 68);
     const x = isLeft ? 0 : W - hw;
-    // Lower closer to true bottom-right corner (and proportional in landscape)
     const y = o >= 3
-      ? Math.max(24, Math.min(H - hh - 10, Math.round(H - Math.min(bottomOff, 56) - hh / 2)))
+      ? Math.max(24, Math.min(H - hh - 8, Math.round(H - Math.min(bottomOff, 54) - hh / 2)))
       : Math.max(80, Math.min(H - hh - 16, Math.round(H - bottomOff - hh / 2)));
 
     if (!hintWin) {
@@ -2123,20 +2149,24 @@ function updateEdgeHint(forceOrient) {
       hintContent.setBackgroundColor_(color("clearColor"));
       hintWin.addSubview_(hintContent);
 
-      const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 8, 3.5, hh - 16]);
+      const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 10, 3.5, hh - 20]);
       bar.setTag_(7788);
-      bar.setBackgroundColor_(rgba(1, 1, 1, 0.44));
+      bar.setBackgroundColor_(rgba(1, 1, 1, 0.48));
       bar.layer().setCornerRadius_(1.75);
       bar.layer().setBorderWidth_(0.5);
       bar.layer().setBorderColor_(rgba(0, 0, 0, 0.22).CGColor());
       hintContent.addSubview_(bar);
 
+      // Attach BOTH pan (direct Flyme swipe-and-pick!) AND tap on hintWin so games can NEVER block it!
+      const hPan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintPan:");
+      hPan.setMaximumNumberOfTouches_(1);
+      hintWin.addGestureRecognizer_(hPan);
       hintWin.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintTap:"));
     }
     hintWin.setFrame_(toFixedRect([x, y, hw, hh], o));
     orientContainer(hintContent, hw, hh, o);
     const pill = hintContent.viewWithTag_(7788);
-    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 8, 3.5, hh - 16]);
+    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 10, 3.5, hh - 20]);
     hintWin.setHidden_(false);
   });
 }

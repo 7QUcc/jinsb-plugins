@@ -22,6 +22,12 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-02 魅族自由小窗 v1.3.4 解决横屏已转向但划了没反应
+- **原因定位**：
+  1. 边缘小细条 `hintWin`（位于游戏上方 level 1099）之前只挂了轻点 `UITapGestureRecognizer`，没有挂滑动 `UIPanGestureRecognizer`，直接从横屏小细条往里划时触摸被小细条吃掉导致没反应；
+  2. 全屏横屏游戏开启边缘防误触后，系统手势可能被拦截，且 120Hz 屏上 `UIPanGestureRecognizer` 首帧 `velocityInView_` 有时为 `[0, 0]` 导致方向判定被拒。
+- **修复**：给 `hintWin` 直接挂载完整魅族 `fw_hintPan:` 滑动选应用手势（100% 穿透所有全屏游戏防误触！横屏触控热区扩大到 20×64pt）；系统手势改用 `translationInView_` + `velocityInView_` 双判，并放宽横屏向内水平/斜滑容差。
+
 ### 2027-01-01 魅族自由小窗 v1.3.3 修复置顶模糊匹配误顶 QQ邮箱/微信输入法 + 4+1 扇形
 - **原因**：旧版置顶使用 `includes` 模糊匹配且不限制一对一占位，导致 `微信` 匹配到「微信输入法/微信读书」，`QQ` 匹配到「QQ邮箱/QQ音乐」并全部顶到最前。
 - **修复**：
