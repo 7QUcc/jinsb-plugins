@@ -1,9 +1,10 @@
-// FlymeWindow v1.4.1 (魅族自由小窗 - 崩溃修复 & 全边框自由缩放版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.4.2 (魅族自由小窗 - 横屏小窗自适应转向版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Performance & Stability Overhaul:
 //  1. Zero raw CGColorRef / CALayer.setBorderColor: calls (prevents JSC GC dangling-pointer SpringBoard crashes).
-//  2. Lower, tighter bottom-corner ergonomics + full U-shape border resizing (L/R/B/BL/BR) at 120Hz GPU transform.
-//  3. ZERO real-time backdrop blur on moving/overlay surfaces -> eliminates GPU stalls in games.
-//  4. Native SpringBoard-local 120Hz window dragging + cached app list & pre-warmed icons.
+//  2. Syncs MilkyWay MWPassthroughWindow & edge bubbles directly to the foreground game's live orientation
+//     (fixes sideways/portrait small windows in landscape games even with Portrait Lock ON or tilted/flat phone!).
+//  3. Lower, tighter bottom-corner ergonomics + full U-shape border resizing (L/R/B/BL/BR) at 120Hz GPU transform.
+//  4. ZERO real-time backdrop blur on moving/overlay surfaces + SpringBoard-local 120Hz dragging.
 
 const TAG = 0x4657494E;
 const DRESS_TAG = 884210;
@@ -172,18 +173,52 @@ function orientationFromSceneHandle(h) {
   return 0;
 }
 
+function getMWWindowBundleIDs() {
+  const bids = new Set();
+  for (const w of getMWWindows()) {
+    const b = safe("mwB", () => String(w.bundleIdentifier() || ""));
+    if (b) bids.add(b);
+  }
+  return bids;
+}
+
+function sceneHandleBundleHint(h) {
+  try {
+    if (h.respondsToSelector_("application")) {
+      const a = h.application();
+      if (a && a.respondsToSelector_("bundleIdentifier")) {
+        const b = String(a.bundleIdentifier() || "");
+        if (b) return b;
+      }
+    }
+    if (h.respondsToSelector_("sceneIdentifier")) return String(h.sceneIdentifier() || "");
+    const sc = h.respondsToSelector_("sceneIfExists") ? h.sceneIfExists() : (h.respondsToSelector_("scene") ? h.scene() : null);
+    if (sc && sc.respondsToSelector_("identifier")) return String(sc.identifier() || "");
+  } catch (e) {}
+  return "";
+}
+
 function orientation() {
   let detected = 0, src = "";
+  const mwBids = getMWWindowBundleIDs();
+  const isMWId = sid => {
+    if (!mwBids.size || !sid) return false;
+    for (const b of mwBids) if (sid === b || sid.includes(b)) return true;
+    return false;
+  };
 
   // 1. iOS 27 verified: foreground external application scene handles (works even with Portrait Lock ON!)
+  // Exclude handles belonging to open MilkyWay small windows so a portrait WeChat window never hides a landscape game
+  // and closing a landscape game back to portrait Home Screen always detects portrait!
   const fgHandles = getForegroundSceneHandles();
-  for (const h of fgHandles) {
+  const bgAppHandles = fgHandles.filter(h => !isMWId(sceneHandleBundleHint(h)));
+  for (const h of bgAppHandles) {
     const ho = orientationFromSceneHandle(h);
     if (ho >= 3 && ho <= 4) { detected = ho; src = "fgScene"; break; }
     if (!detected && ho >= 1 && ho <= 4) { detected = ho; src = "fgScene"; }
   }
 
-  // 2. Fallback: scan FBSceneManager active foreground scenes
+  // 2. Fallback: scan FBSceneManager active foreground scenes (excluding open MilkyWay windows)
   if (detected < 2) {
     safe("fbScan", () => {
       const fbCls = cls("FBSceneManager");
@@ -193,7 +228,7 @@ function orientation() {
         const st = sc && sc.respondsToSelector_("settings") ? sc.settings() : null;
         if (!st || !st.respondsToSelector_("isForeground") || !st.isForeground()) continue;
         const sid = sc.respondsToSelector_("identifier") ? String(sc.identifier() || "") : "";
-        if (!sid || sid.includes("springboard") || sid.includes("SpringBoard")) continue;
+        if (!sid || sid.includes("springboard") || sid.includes("SpringBoard") || isMWId(sid)) continue;
         const cs = sc.respondsToSelector_("clientSettings") ? sc.clientSettings() : null;
         const co = cs && cs.respondsToSelector_("interfaceOrientation") ? Number(cs.interfaceOrientation()) : 0;
         if (co >= 3 && co <= 4) { detected = co; src = "fbScene"; break; }
@@ -224,7 +259,7 @@ function orientation() {
           let onHome = false;
           try {
             const front = app()._accessibilityFrontMostApplication();
-            if (!front && fgHandles.length === 0) onHome = true;
+            if (!front && bgAppHandles.length === 0) onHome = true;
           } catch (e) {}
           if (!onHome) { detected = useD; src = "uiDevice"; }
         }
@@ -285,7 +320,7 @@ function fixedVecToInterface(vec, o) {
 }
 
 function safeInsets(o) {
-  if (o >= 3) return { top: 18, bottom: 24, left: 54, right: 54 };
+  if (o >= 3) return { top: 10, bottom: 14, left: 54, right: 54 };
   const [, H] = uprightSize();
   return H >= 812 ? { top: 60, bottom: 34, left: 8, right: 8 } : { top: 24, bottom: 12, left: 8, right: 8 };
 }
@@ -591,9 +626,50 @@ function findMWWindow(bid) {
   return null;
 }
 
-function openAppInWindow(bid) {
+let lastMWHostOrient = 0;
+
+// Rotate MilkyWay's MWPassthroughWindow directly to match the foreground game/app orientation on bar iPhones!
+// Fixes sideways portrait small windows when playing landscape games with Portrait Lock ON or tilted/flat phone.
+function syncMWHostOrientation(forceOrient, forceApply) {
+  return safe("syncMWHost", () => {
+    const PW = cls("MWPassthroughWindow");
+    if (!PW) return false;
+    if (PW.respondsToSelector_("followsSceneRotation") && PW.followsSceneRotation()) return false;
+    const hostWin = PW.sharedInstance();
+    if (!hostWin) return false;
+
+    const o = forceOrient || orientation();
+    if (!forceApply && o === lastMWHostOrient) return false;
+    const changed = o !== lastMWHostOrient;
+    lastMWHostOrient = o;
+
+    const [UW, UH] = uprightSize();
+    const [W, H] = screenSizeFor(o);
+    const trig = { 1: [1, 0], 2: [-1, 0], 3: [0, 1], 4: [0, -1] }[o] || [1, 0];
+    const [c, s] = trig;
+
+    hostWin.setTransform_([1, 0, 0, 1, 0, 0]);
+    hostWin.setBounds_([0, 0, W, H]);
+    hostWin.setCenter_([UW / 2, UH / 2]);
+    hostWin.setTransform_([c, s, -s, c, 0, 0]);
+
+    if (changed) {
+      log("小窗容器转向: " + o + " (" + W + "x" + H + ")");
+      for (const w of getMWWindows()) {
+        if (isDressed(w)) clampWindowIntoSafeArea(w, o, true);
+      }
+      syncAllBubblesOrientation(o);
+    }
+    return true;
+  }) === true;
+}
+
+function openAppInWindow(bid, preferredOrient) {
   if (!bid) return;
-  log("小窗打开: " + bid);
+  const openO = preferredOrient || orientation();
+  log("小窗打开: " + bid + " (方向=" + openO + ")");
+
+  syncMWHostOrientation(openO, true);
 
   if (bubbles.has(bid)) {
     restoreBubble(bid);
@@ -603,9 +679,11 @@ function openAppInWindow(bid) {
   if (existing) {
     safe("bringToFront", () => {
       existing.setHidden_(false);
+      clampWindowIntoSafeArea(existing, openO, true);
       if (existing.superview()) existing.superview().bringSubviewToFront_(existing);
       springScale(existing, 0.94, 1.0, 16, 360);
     });
+    startHintSyncIfNeeded();
     return;
   }
 
@@ -649,13 +727,16 @@ function openAppInWindow(bid) {
     return;
   }
 
-  for (const delay of [0.35, 0.75, 1.35, 2.1]) {
+  for (const delay of [0.12, 0.35, 0.75, 1.35, 2.1]) {
     after(delay, () => {
       if (!active) return;
       ensureMWHooks();
+      const curO = orientation();
+      syncMWHostOrientation(curO, delay <= 0.35);
       for (const w of getMWWindows()) {
-        if (!isDressed(w)) dressMWWindow(w, true);
+        if (!isDressed(w)) dressMWWindow(w, true, curO);
       }
+      startHintSyncIfNeeded();
     });
   }
 }
@@ -1076,21 +1157,40 @@ function handleBorderResize(g, edgeMode) {
   }
 }
 
-function clampWindowIntoSafeArea(mw, knownOrient) {
+function clampWindowIntoSafeArea(mw, knownOrient, allowShrink) {
   safe("clampSafe", () => {
     const o = knownOrient || orientation();
     const [W, H] = screenSizeFor(o);
     const ins = safeInsets(o);
     const f = mw.frame();
     let x = Number(f[0]), y = Number(f[1]), w = Number(f[2]), h = Number(f[3]);
+    const maxW = W - ins.left - ins.right;
+    const maxH = H - ins.top - ins.bottom - 8;
+
+    let nw = w, nh = h, resized = false;
+    if (allowShrink && (nw > maxW || nh > maxH)) {
+      const sc = Math.min(maxW / Math.max(1, nw), maxH / Math.max(1, nh));
+      nw = Math.max(145, Math.round(nw * sc));
+      nh = Math.max(160, Math.round(nh * sc));
+      resized = true;
+    }
+
     let nx = x, ny = y;
     const minVisible = 64;
-    if (nx < -w + minVisible) nx = 8;
-    if (nx > W - minVisible) nx = W - w - 8;
+    if (resized) {
+      nx = Math.max(ins.left, Math.min(W - nw - ins.right, nx));
+      ny = Math.max(ins.top + 4, Math.min(H - nh - ins.bottom, ny));
+      mw.setFrame_([nx, ny, nw, nh]);
+      if (mw.respondsToSelector_("layoutSubviews")) mw.layoutSubviews();
+      return;
+    }
+
+    if (nx < -nw + minVisible) nx = Math.max(8, ins.left);
+    if (nx > W - minVisible) nx = Math.max(ins.left, W - nw - Math.max(8, ins.right));
     if (ny < ins.top) ny = ins.top + 4;
     if (ny > H - ins.bottom - 44) ny = Math.max(ins.top + 4, H - ins.bottom - 68);
     if (Math.abs(nx - x) > 1 || Math.abs(ny - y) > 1) {
-      springMoveCenter(mw, [x + w / 2, y + h / 2], [nx + w / 2, ny + h / 2], 20, 310);
+      springMoveCenter(mw, [x + nw / 2, y + nh / 2], [nx + nw / 2, ny + nh / 2], 20, 310);
     }
   });
 }
@@ -1132,16 +1232,18 @@ function ensureWinCtrl() {
   winCtrl = WinCtrlCls.alloc().init();
 }
 
-function dressMWWindow(w, animateEntrance) {
+function dressMWWindow(w, animateEntrance, knownOrient) {
   if (!w || !boolPref("flymeStyle", true)) return;
   ensureWinCtrl();
   if (!winCtrl) return;
 
   safe("dressMW", () => {
     const already = isDressed(w);
+    const o = knownOrient || orientation();
+    syncMWHostOrientation(o, !already);
 
     if (animateEntrance && !already) {
-      positionAndPopWindow(w);
+      positionAndPopWindow(w, o);
     }
 
     const layer = w.layer();
@@ -1256,27 +1358,44 @@ function dressMWWindow(w, animateEntrance) {
   });
 }
 
-function positionAndPopWindow(w) {
+function positionAndPopWindow(w, knownOrient) {
   safe("posPop", () => {
-    const o = orientation();
+    const o = knownOrient || orientation();
     const [W, H] = screenSizeFor(o);
     const ins = safeInsets(o);
     const ratio = defaultSizeRatio();
     const shortEdge = Math.min(W, H);
+    const bar = w.titleBar();
+    const titleH = bar ? (Number(bar.bounds()[3]) || 24) : 24;
     const cur = w.frame();
     const cw = Number(cur[2]) || 200, ch = Number(cur[3]) || 360;
-    const aspect = (cw > 10 && ch > 10) ? (ch / cw) : (Math.max(W, H) / shortEdge);
-    let targetW = Math.round((o >= 3 ? shortEdge : W) * ratio);
-    let targetH = Math.round(targetW * aspect);
-    const maxH = H - ins.top - ins.bottom - (o >= 3 ? 16 : 24);
+    const contentAspect = (cw > 10 && ch > titleH + 10)
+      ? Math.max(0.45, Math.min(2.4, (ch - titleH) / cw))
+      : (Math.max(W, H) / shortEdge);
+
+    let targetW;
+    if (o >= 3 && contentAspect < 1.0) {
+      // Landscape-native video/app window inside landscape game
+      targetW = Math.round(W * Math.min(0.62, ratio * 0.72));
+    } else {
+      targetW = Math.round((o >= 3 ? shortEdge : W) * ratio);
+    }
+    let targetH = Math.round(titleH + targetW * contentAspect);
+    const maxH = H - ins.top - ins.bottom - (o >= 3 ? 8 : 24);
+    const maxW = W - ins.left - ins.right;
     if (targetH > maxH) {
       targetH = maxH;
-      targetW = Math.max(145, Math.round(targetH / aspect));
+      targetW = Math.max(o >= 3 ? 162 : 145, Math.round((targetH - titleH) / contentAspect));
     }
+    if (targetW > maxW) {
+      targetW = maxW;
+      targetH = Math.min(maxH, Math.round(titleH + targetW * contentAspect));
+    }
+
     const existingCount = Math.max(0, getMWWindows().length - 1);
     const offset = (existingCount % 3) * 18;
     const x = Math.max(ins.left, Math.min(W - targetW - ins.right, Math.round((W - targetW) / 2) + offset));
-    const y = Math.min(H - targetH - ins.bottom, ins.top + 14 + offset);
+    const y = Math.min(H - targetH - ins.bottom, ins.top + (o >= 3 ? 4 : 14) + offset);
 
     w.setFrame_([x, y, targetW, targetH]);
     w.layoutSubviews();
@@ -1384,11 +1503,11 @@ function dockToBubble(mw, preferredSide) {
     bWin.setFrame_(toFixedRect([x, y, size, size], o));
 
     const box = cls("UIView").alloc().initWithFrame_([0, 0, size, size]);
-    box.setAutoresizingMask_(18);
     box.setBackgroundColor_(adaptiveSurface(0.92));
     box.setClipsToBounds_(true);
     box.layer().setCornerRadius_(16);
     if (box.layer().respondsToSelector_("setCornerCurve:")) box.layer().setCornerCurve_("continuous");
+    orientContainer(box, size, size, o);
 
     const img = getAppIcon(bid);
     if (img) {
@@ -1427,6 +1546,24 @@ function dockToBubble(mw, preferredSide) {
   });
 }
 
+function syncAllBubblesOrientation(o) {
+  if (!bubbles.size) return;
+  const [W, H] = screenSizeFor(o);
+  const ins = safeInsets(o);
+  const size = 52;
+  let idx = 0;
+  for (const info of bubbles.values()) {
+    safe("syncBub", () => {
+      const x = info.side === 0 ? 4 : W - size - 4;
+      const y = Math.max(ins.top + 12, Math.min(H - ins.bottom - size - 12, ins.top + 28 + idx * 60));
+      info.pos = [x + size / 2, y + size / 2];
+      if (info.win) info.win.setFrame_(toFixedRect([x, y, size, size], o));
+      if (info.view) orientContainer(info.view, size, size, o);
+    });
+    idx++;
+  }
+}
+
 function removeBubble(bid) {
   const info = bubbles.get(bid);
   if (!info) return;
@@ -1445,9 +1582,17 @@ function restoreBubble(bid, silent) {
     if (!mw) return;
 
     const o = orientation();
+    syncMWHostOrientation(o, true);
     const [W, H] = screenSizeFor(o);
     const ins = safeInsets(o);
+    const maxW = W - ins.left - ins.right;
+    const maxH = H - ins.top - ins.bottom - 8;
     let [x, y, w, h] = info.savedFrame || [40, ins.top + 20, Math.round(W * 0.68), Math.round(H * 0.52)];
+    if (w > maxW || h > maxH) {
+      const sc = Math.min(maxW / Math.max(1, w), maxH / Math.max(1, h));
+      w = Math.max(145, Math.round(w * sc));
+      h = Math.max(160, Math.round(h * sc));
+    }
     x = Math.max(ins.left, Math.min(W - w - ins.right, x));
     y = Math.max(ins.top + 6, Math.min(H - h - ins.bottom, y));
 
@@ -1483,10 +1628,24 @@ function ensureMWHooks() {
   const okInit = hook("MWWindowView", "initWithContentView:identifier:scene:", (self, orig, cv, bid, sc) => {
     const res = orig();
     if (active && res) {
-      after(0.10, () => { if (active) dressMWWindow(res, true); });
+      after(0.10, () => {
+        if (!active) return;
+        const o = orientation();
+        syncMWHostOrientation(o, true);
+        dressMWWindow(res, true, o);
+        startHintSyncIfNeeded();
+      });
     }
     return res;
   });
+
+  // Override MilkyWay's blind UIDevice-only rotation with our foreground-game-aware orientation!
+  if (cls("MWPassthroughWindow")) {
+    hook("MWPassthroughWindow", "deviceOrientationDidChange:", (self, orig, note) => {
+      if (!active) { orig(); return; }
+      syncMWHostOrientation(orientation(), false);
+    });
+  }
 
   hook("MWWindowView", "minButtonAction:", (self, orig, sender) => {
     if (active && boolPref("edgeBubble", true) && typeof newClass === "function") {
@@ -1800,10 +1959,11 @@ function closeFan() {
 function activateFanSlot(idx) {
   const it = fanItems.find(x => x.idx === idx);
   if (!it) { closeFan(); return; }
+  const openO = fanOrient || orientation();
   haptic(1);
   closeFan();
   if (it.isMore) after(0.13, openGrid);
-  else if (it.entry) after(0.10, () => openAppInWindow(it.entry.bid));
+  else if (it.entry) after(0.10, () => openAppInWindow(it.entry.bid, openO));
 }
 
 function hitTestFan(ix, iy) {
@@ -1860,8 +2020,9 @@ function ensureGridUI(scene) {
     "fw_gridPick:": ["v24@0:8@16", (self, orig, btn) => {
       const idx = Number(btn.tag()) - 5000;
       const item = appEntries[idx];
+      const openO = gridOrient || orientation();
       closeGrid();
-      if (item) { haptic(1); after(0.10, () => openAppInWindow(item.bid)); }
+      if (item) { haptic(1); after(0.10, () => openAppInWindow(item.bid, openO)); }
     }]
   });
 
@@ -2224,7 +2385,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.4.1 稳定增强版已就绪");
+      log("魅族自由小窗 v1.4.2 横屏小窗自适应转向版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
@@ -2282,20 +2443,26 @@ function updateEdgeHint(forceOrient) {
   });
 }
 
-// Awake-only gentle hint-bar orientation sync (ONLY runs when showHint is ON and screen is unlocked; stops immediately on lock!)
+// Awake-only gentle orientation sync (runs when showHint is ON or any small window/bubble is open; stops immediately on lock!)
 let stopHintSync = null;
+function needsOrientSync() {
+  return active && !isScreenLocked() && (boolPref("showHint", true) || getMWWindows().length > 0 || bubbles.size > 0);
+}
 function startHintSyncIfNeeded() {
   if (stopHintSync) { stopHintSync(); stopHintSync = null; }
-  if (!active || !boolPref("showHint", true) || isScreenLocked()) return;
-  stopHintSync = every(3.5, () => {
-    if (!active || !boolPref("showHint", true) || isScreenLocked()) {
+  if (!needsOrientSync()) return;
+  stopHintSync = every(2.5, () => {
+    if (!needsOrientSync()) {
       if (stopHintSync) { stopHintSync(); stopHintSync = null; }
       return;
     }
     const o = orientation();
     if (o !== lastTrackedOrient) {
       lastTrackedOrient = o;
-      updateEdgeHint(o);
+      if (boolPref("showHint", true)) updateEdgeHint(o);
+    }
+    if (getMWWindows().length > 0 || bubbles.size > 0) {
+      syncMWHostOrientation(o, false);
     }
   });
 }

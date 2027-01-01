@@ -22,6 +22,16 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-02 魅族自由小窗 v1.4.2 修复打游戏横屏切出小窗仍是竖着的问题
+- **小晨的反馈**：横屏打游戏时划出的扇形菜单已经正常横屏，但点开的小窗本身还是竖着的（没跟着横屏转正）。
+- **根因定位**（核对 `34306/jinsb/tweak_sources/MilkyWay/MWPassthroughWindow.m` 与 `MWKeyboard.m`）：
+  - 直板 iPhone 上 MilkyWay 的小窗容器 `MWPassthroughWindow` 启动时停留在竖屏 0°，且只监听 `UIDeviceOrientationDidChangeNotification`，既不会在创建时按当前游戏方向旋转，也会在开启竖屏锁定或平放/斜拿手机时保持竖屏，甚至在手机微倾时把横屏小窗强制掰回竖屏；
+  - 此外 `MWKeyboard.m` 会把小窗的 `FBSceneHandle` 也加入 `_externalForegroundApplicationSceneHandles`，需要过滤掉小窗自身的句柄以精准识别底层游戏/桌面方向。
+- **修复**：
+  - 新增 `syncMWHostOrientation()`：在打开小窗、装饰小窗、恢复气泡与亮屏方向巡检时，直接按底层前台游戏的实时方向旋转 `MWPassthroughWindow`（精确 `0/±90/180°`），并 hook `MWPassthroughWindow.deviceOrientationDidChange:` 拦截原版盲目掰回竖屏的行为；
+  - `orientation()` 过滤已打开小窗的 scene 句柄，退出横屏游戏回桌面时自动转正回竖屏并把小窗安全回弹进屏幕内；
+  - 同步修正横屏下的小窗安全区边距与居中尺寸（约 `162×361pt` 居中直立不遮挡游戏左右摇杆/技能键），以及贴边迷你气泡图标的横屏旋转。
+
 ### 2027-01-02 魅族自由小窗 v1.4.1 彻底修复调用 `setBorderColor:` 导致 SpringBoard 崩溃
 - **小晨的反馈**：上传 jinsb 报错弹窗截图「SpringBoard 崩溃了：崩溃发生在“魅族自由小窗”调用“setBorderColor:”时」。
 - **根因定位**（核对 `34306/jinsb/jinsb/resident.js`）：

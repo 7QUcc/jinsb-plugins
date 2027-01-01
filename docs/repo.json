@@ -5,12 +5,12 @@
   {
    "id": "com.xiaochen.flymewindow",
    "name": "魅族自由小窗",
-   "version": "1.4.1",
+   "version": "1.4.2",
    "author": "xiaochen",
-   "description": "极速稳定版：修复边框绘制导致的桌面崩溃 + 魅族 4+1 扇形菜单 + 横屏游戏全穿透 + 左/右/底全边框 120Hz 自由缩放拉大全屏 + 锁屏自动清理闲置小窗。",
+   "description": "横屏小窗转向修复版：打游戏横屏切出小窗与气泡自动跟转正屏 + 魅族 4+1 扇形菜单 + 全边框 120Hz 自由缩放拉大全屏 + 锁屏自动清理闲置小窗。",
    "section": "Multitasking",
-   "file": "packages/com.xiaochen.flymewindow-1.4.1.json",
-   "sha256": "637b665c83b45a71ba1bc17a00c4b574200a9f69477ef6f8267fd16189c27959",
+   "file": "packages/com.xiaochen.flymewindow-1.4.2.json",
+   "sha256": "c38cfc3149034275da20d13f43fcd1ef2aba70e84774fd939b5940cd3bd99d1c",
    "icon": "icons/com.xiaochen.flymewindow.png"
   },
   {
