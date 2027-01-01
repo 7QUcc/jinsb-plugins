@@ -1,4 +1,4 @@
-// ClassicAnims v1.0.0 (经典 iOS 18 动画) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// ClassicAnims v1.0.1 (经典 iOS 18 动画) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Restores classic iOS 16-18 graceful app launch/close springs, iconic wallpaper zoom (1.20x),
 // Home Screen pullback depth (0.88x), and silky switcher/folder physics.
 // Architecture: Zero hooks during animations, zero timers, zero battery drain, instant live-apply via onPrefs/onSwitch!
@@ -89,22 +89,22 @@ const DEPTH_NUMBERS = [
 // Presets built directly from authentic iOS 18.2 SpringBoard defaults (SBFluidSwitcherAnimationSettings.m)
 const PRESETS = {
   "iOS 16-18 经典优雅": {
-    openCenter: { d: 1.08, r: 0.48, ri: 0.016 },
-    openEdge:   { d: 1.08, r: 0.44, ri: 0.016 },
-    closeLay:   { d: 1.08, r: 0.46, ri: 0.016 },
-    closePos:   { d: 0.88, r: 0.54, ri: 0.020 },
-    closeScl:   { d: 0.94, r: 0.58, ri: 0.018 },
-    switcherR:  1.06,
+    openCenter: { d: 1.08, r: 0.44, ri: 0.016 },
+    openEdge:   { d: 1.08, r: 0.40, ri: 0.016 },
+    closeLay:   { d: 1.08, r: 0.42, ri: 0.016 },
+    closePos:   { d: 0.88, r: 0.50, ri: 0.020 },
+    closeScl:   { d: 0.94, r: 0.54, ri: 0.018 },
+    switcherR:  1.02,
     switcherD:  null,
     hsScaleApp: 0.88,
     hsScaleSw:  0.95,
-    wpResp:     0.78,
+    wpResp:     0.74,
     wpDamp:     1.30,
-    hsResp:     0.72,
+    hsResp:     0.68,
     hsDamp:     0.88,
-    opResp:     0.38,
-    folderStiff: 300,
-    folderDamp:  35.5
+    opResp:     0.36,
+    folderStiff: 330,
+    folderDamp:  36.5
   },
   "iOS 16 极致舒缓": {
     openCenter: { d: 1.12, r: 0.58, ri: 0.018 },
@@ -143,22 +143,22 @@ const PRESETS = {
     folderDamp:  36.96
   },
   "柔和微弹经典": {
-    openCenter: { d: 0.88, r: 0.48, ri: 0.014 },
-    openEdge:   { d: 0.88, r: 0.44, ri: 0.014 },
-    closeLay:   { d: 0.92, r: 0.46, ri: 0.014 },
-    closePos:   { d: 0.82, r: 0.54, ri: 0.018 },
-    closeScl:   { d: 0.88, r: 0.56, ri: 0.016 },
-    switcherR:  1.05,
+    openCenter: { d: 0.88, r: 0.44, ri: 0.014 },
+    openEdge:   { d: 0.88, r: 0.40, ri: 0.014 },
+    closeLay:   { d: 0.92, r: 0.42, ri: 0.014 },
+    closePos:   { d: 0.82, r: 0.50, ri: 0.018 },
+    closeScl:   { d: 0.88, r: 0.54, ri: 0.016 },
+    switcherR:  1.02,
     switcherD:  0.86,
     hsScaleApp: 0.88,
     hsScaleSw:  0.95,
-    wpResp:     0.76,
+    wpResp:     0.74,
     wpDamp:     1.15,
-    hsResp:     0.70,
+    hsResp:     0.68,
     hsDamp:     0.84,
-    opResp:     0.38,
-    folderStiff: 300,
-    folderDamp:  31.0
+    opResp:     0.36,
+    folderStiff: 325,
+    folderDamp:  32.5
   }
 };
 
