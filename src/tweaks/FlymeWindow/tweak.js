@@ -1,4 +1,4 @@
-// FlymeWindow v1.2.0 (魅族自由小窗) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.2.1 (魅族自由小窗) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Highlights:
 //  1. Authentic Flyme 1/4-circle frosted Fan Dock (press-slide-release OR short-swipe-tap) + 4-column App Grid.
 //  2. Complete modern visual makeover of MilkyWay windows:
@@ -46,10 +46,94 @@ function sceneNow() {
   } catch (e) { return null; }
 }
 
+let lastTrackedOrient = 1;
+
+function toList(col) {
+  if (!col) return [];
+  if (Array.isArray(col)) return col;
+  try {
+    if (col.respondsToSelector_ && col.respondsToSelector_("allObjects")) {
+      return col.allObjects() || [];
+    }
+  } catch (e) {}
+  return [];
+}
+
+function frontmostSceneOrientation() {
+  return safe("sceneOrient", () => {
+    const front = app()._accessibilityFrontMostApplication();
+    if (!front) return 0; // Home Screen -> portrait on bar iPhones
+    const bid = String(front.bundleIdentifier() || "");
+    if (!bid) return 0;
+
+    // 1. Direct SpringBoard helper if present
+    try {
+      if (app().respondsToSelector_("_frontMostAppOrientation")) {
+        const fo = Number(app()._frontMostAppOrientation());
+        if (fo >= 1 && fo <= 4) return fo;
+      }
+    } catch (e) {}
+
+    // 2. Inspect live FBScene (allScenes returns NSSet on SBSceneManager -> must call allObjects!)
+    let mgr = null;
+    const wsCls = cls("SBMainWorkspace");
+    if (wsCls && wsCls.respondsToSelector_("sharedInstance")) {
+      const ws = wsCls.sharedInstance();
+      if (ws && ws.respondsToSelector_("sceneManager")) mgr = ws.sceneManager();
+    }
+    if (!mgr) {
+      const fbCls = cls("FBSceneManager");
+      if (fbCls && fbCls.respondsToSelector_("sharedInstance")) mgr = fbCls.sharedInstance();
+    }
+    if (mgr && mgr.respondsToSelector_("allScenes")) {
+      for (const sc of toList(mgr.allScenes())) {
+        const sid = sc && sc.respondsToSelector_("identifier") ? String(sc.identifier() || "") : "";
+        if (!sid || !sid.includes(bid)) continue;
+        if (sc.respondsToSelector_("clientSettings")) {
+          const cs = sc.clientSettings();
+          if (cs && cs.respondsToSelector_("interfaceOrientation")) {
+            const co = Number(cs.interfaceOrientation());
+            if (co >= 1 && co <= 4) return co;
+          }
+        }
+        if (sc.respondsToSelector_("settings")) {
+          const st = sc.settings();
+          if (st && st.respondsToSelector_("interfaceOrientation")) {
+            const so = Number(st.interfaceOrientation());
+            if (so >= 1 && so <= 4) return so;
+          }
+        }
+      }
+    }
+    return 0;
+  }) || 0;
+}
+
 function orientation() {
-  let o = 1;
-  try { o = Number(app().activeInterfaceOrientation()); } catch (e) {}
-  return o >= 1 && o <= 4 ? o : 1;
+  // 1. Live frontmost app FBScene orientation (accurate in landscape games even with Portrait Lock ON!)
+  const scO = frontmostSceneOrientation();
+  if (scO >= 1 && scO <= 4) return scO;
+
+  // 2. SpringBoard activeInterfaceOrientation
+  try {
+    const ao = Number(app().activeInterfaceOrientation());
+    if (ao >= 2 && ao <= 4) return ao;
+  } catch (e) {}
+
+  // 3. Fallback to UIDevice orientation when an app is open
+  try {
+    const front = app()._accessibilityFrontMostApplication();
+    if (front) {
+      const dev = cls("UIDevice").currentDevice();
+      if (dev) {
+        if (!dev.isGeneratingDeviceOrientationNotifications()) dev.beginGeneratingDeviceOrientationNotifications();
+        const d = Number(dev.orientation());
+        if (d === 3 || d === 4) return d;
+      }
+    }
+  } catch (e) {}
+
+  return 1;
 }
 
 function uprightSize() {
@@ -249,7 +333,7 @@ function getRunningBundleIDs() {
   safe("runningApps", () => {
     const ctrl = cls("SBApplicationController").sharedInstance();
     if (!ctrl || !ctrl.respondsToSelector_("runningApplications")) return;
-    for (const a of ctrl.runningApplications() || []) {
+    for (const a of toList(ctrl.runningApplications())) {
       const bid = a && a.bundleIdentifier ? String(a.bundleIdentifier()) : "";
       if (bid) running.add(bid);
     }
@@ -624,7 +708,8 @@ function handleCornerResize(g, isRight) {
     const vDelta = dy / resizeState.aspect;
     const deltaW = Math.abs(hDelta) >= Math.abs(vDelta) ? hDelta : vDelta;
 
-    const minW = Math.round(W * 0.48);
+    const shortEdge = Math.min(W, H);
+    const minW = Math.round(shortEdge * (o >= 3 ? 0.36 : 0.48));
     const maxW = Math.round(W * 0.94);
     const maxH = H - ins.top - ins.bottom + 8;
 
@@ -849,15 +934,16 @@ function positionAndPopWindow(w) {
     const [W, H] = screenSize();
     const ins = safeInsets(o);
     const ratio = defaultSizeRatio();
+    const shortEdge = Math.min(W, H);
     const cur = w.frame();
     const cw = Number(cur[2]) || 200, ch = Number(cur[3]) || 360;
-    const aspect = (cw > 10 && ch > 10) ? (ch / cw) : (H / W);
-    let targetW = Math.round(W * ratio);
+    const aspect = (cw > 10 && ch > 10) ? (ch / cw) : (Math.max(W, H) / shortEdge);
+    let targetW = Math.round((o >= 3 ? shortEdge : W) * ratio);
     let targetH = Math.round(targetW * aspect);
-    const maxH = H - ins.top - ins.bottom - 24;
+    const maxH = H - ins.top - ins.bottom - (o >= 3 ? 16 : 24);
     if (targetH > maxH) {
       targetH = maxH;
-      targetW = Math.round(targetH / aspect);
+      targetW = Math.max(145, Math.round(targetH / aspect));
     }
     const existingCount = Math.max(0, getMWWindows().length - 1);
     const offset = (existingCount % 3) * 18;
@@ -1145,13 +1231,18 @@ let fanWin = null, fanRoot = null, fanDisc = null, fanPill = null, fanPillLbl = 
 let fanOpen = false, fanSide = 1;
 let fanAnchor = [390, 846], fanItems = [], fanSelected = -1;
 
-function fanSlotCenter(slotIdx, anchor, side) {
+function fanScale(o) {
+  return o >= 3 ? 0.86 : 1.0;
+}
+
+function fanSlotCenter(slotIdx, anchor, side, o) {
   const spec = FAN_SLOTS_RIGHT[slotIdx];
+  const r = Math.round(spec.r * fanScale(o));
   const deg = side === 1 ? spec.deg : (-180 - spec.deg);
   const rad = deg * Math.PI / 180;
   return [
-    Math.round(anchor[0] + spec.r * Math.cos(rad)),
-    Math.round(anchor[1] + spec.r * Math.sin(rad))
+    Math.round(anchor[0] + r * Math.cos(rad)),
+    Math.round(anchor[1] + r * Math.sin(rad))
   ];
 }
 
@@ -1316,12 +1407,16 @@ function openFan(side) {
 
     clearFanItemViews();
 
+    const fScale = fanScale(o);
+    const bgRad = Math.round(FAN_BG_RADIUS * fScale);
+    fanDisc.setBounds_([0, 0, bgRad * 2, bgRad * 2]);
+    fanDisc.layer().setCornerRadius_(bgRad);
     fanDisc.setCenter_(fanAnchor);
     fanDisc.setAlpha_(1);
 
     const pillW = 148, pillH = 32;
-    const pillX = fanSide === 1 ? Math.max(16, W - 210) : Math.min(W - pillW - 16, 62);
-    const pillY = Math.max(safeInsets(o).top + 12, H - FAN_BG_RADIUS - 48);
+    const pillX = fanSide === 1 ? Math.max(16, W - Math.round(210 * fScale)) : Math.min(W - pillW - 16, Math.round(62 * fScale));
+    const pillY = Math.max(safeInsets(o).top + 10, H - bgRad - 44);
     fanPill.setFrame_([pillX, pillY, pillW, pillH]);
     fanPillLbl.setFrame_([10, 0, pillW - 20, pillH]);
     updateFanPill("滑向图标松手即开", true);
@@ -1331,7 +1426,7 @@ function openFan(side) {
       const isMore = i === 5 || !top5[i];
       const entry = isMore ? null : top5[i];
       if (isMore && i < 5) continue;
-      const targetCenter = fanSlotCenter(i, fanAnchor, fanSide);
+      const targetCenter = fanSlotCenter(i, fanAnchor, fanSide, o);
       const btn = buildFanItemButton(i, entry, isMore, targetCenter);
       fanItems.push({ idx: i, isMore, entry, center: targetCenter, btn });
     }
@@ -1388,8 +1483,9 @@ function hitTestFan(ix, iy) {
   }
   if (best >= 0) return best;
 
+  const fScale = fanScale(orientation());
   const distFromAnchor = Math.hypot(ix - fanAnchor[0], iy - fanAnchor[1]);
-  if (distFromAnchor >= 148 && distFromAnchor <= 285) {
+  if (distFromAnchor >= Math.round(145 * fScale) && distFromAnchor <= Math.round(285 * fScale)) {
     const deg = Math.atan2(iy - fanAnchor[1], ix - fanAnchor[0]) * 180 / Math.PI;
     let bestAngDiff = 14;
     for (let i = 0; i < fanItems.length; i++) {
@@ -1512,7 +1608,7 @@ function populateGridIcons() {
   if (!gridContent || !gridScroll) return;
   safe("populateGrid", () => {
     for (const s of gridContent.subviews() || []) s.removeFromSuperview();
-    const cols = 4, padX = 14, padTop = 8, iconS = 54, cellH = 86;
+    const cols = gridOrient >= 3 ? 6 : 4, padX = 14, padTop = 8, iconS = 54, cellH = 86;
     const colW = Math.floor((gridW - padX * 2) / cols);
     const count = Math.min(appEntries.length, 160);
 
@@ -1580,8 +1676,13 @@ function populateGridIcons() {
 function gridRect(shown, o) {
   const [W, H] = screenSize();
   const ins = safeInsets(o);
-  gridW = Math.min(358, W - 22);
-  gridH = Math.min(480, H - ins.top - ins.bottom - 36);
+  if (o >= 3) {
+    gridW = Math.min(540, W - ins.left - ins.right - 20);
+    gridH = Math.min(320, H - ins.top - ins.bottom - 16);
+  } else {
+    gridW = Math.min(358, W - 22);
+    gridH = Math.min(480, H - ins.top - ins.bottom - 36);
+  }
   const x = Math.round((W - gridW) / 2);
   const y = shown ? (H - ins.bottom - gridH - 10) : (H + 20);
   return toFixedRect([x, y, gridW, gridH], o);
@@ -1738,11 +1839,13 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.2.0 已就绪");
+      log("魅族自由小窗 v1.2.1 已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
 }
+
+let hintContent = null;
 
 function updateEdgeHint() {
   if (typeof newClass !== "function") return;
@@ -1756,16 +1859,21 @@ function updateEdgeHint() {
 
   safe("placeHint", () => {
     const o = orientation();
+    lastTrackedOrient = o;
     const [W, H] = screenSize();
     const isLeft = strPref("corner", "右下角") === "左下角";
-    const hw = 14, hh = 52;
+    const hw = 14, hh = o >= 3 ? 44 : 52;
     const x = isLeft ? 0 : W - hw;
-    const y = Math.round(H - 125);
+    const y = o >= 3 ? Math.round(H - 84) : Math.round(H - 125);
     if (!hintWin) {
       hintWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
       hintWin.setWindowLevel_(1099);
       hintWin.setTag_(TAG + 3);
       hintWin.setBackgroundColor_(color("clearColor"));
+
+      hintContent = cls("UIView").alloc().initWithFrame_([0, 0, hw, hh]);
+      hintContent.setBackgroundColor_(color("clearColor"));
+      hintWin.addSubview_(hintContent);
 
       const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 9, 3.5, hh - 18]);
       bar.setTag_(7788);
@@ -1773,16 +1881,28 @@ function updateEdgeHint() {
       bar.layer().setCornerRadius_(1.75);
       bar.layer().setBorderWidth_(0.5);
       bar.layer().setBorderColor_(rgba(0, 0, 0, 0.2).CGColor());
-      hintWin.addSubview_(bar);
+      hintContent.addSubview_(bar);
 
       hintWin.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintTap:"));
     }
-    const pill = hintWin.viewWithTag_(7788);
-    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 9, 3.5, hh - 18]);
     hintWin.setFrame_(toFixedRect([x, y, hw, hh], o));
+    orientContainer(hintContent, hw, hh, o);
+    const pill = hintContent.viewWithTag_(7788);
+    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 9, 3.5, hh - 18]);
     hintWin.setHidden_(false);
   });
 }
+
+// Lightweight orientation watcher: keeps edge hint & open overlays synced when entering/exiting landscape games!
+const stopOrientWatch = every(1.2, () => {
+  if (!active) return;
+  const o = orientation();
+  if (o === lastTrackedOrient) return;
+  lastTrackedOrient = o;
+  if (fanOpen) closeFan();
+  if (gridOpen) closeGrid();
+  updateEdgeHint();
+});
 
 // ---------------- Lifecycle ----------------
 function applyAll() {
