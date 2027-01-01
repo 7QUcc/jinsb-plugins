@@ -1,28 +1,27 @@
 {
   "id": "com.xiaochen.flymewindow",
   "name": "魅族自由小窗",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "author": "xiaochen",
   "section": "Multitasking",
-  "description": "任意应用右下角斜划呼出小窗面板，支持当前应用变小窗、贴边变迷你气泡、一键上下分屏（需配合开启 jinsb 自带 MilkyWay）。",
+  "description": "正宗魅族风右下角斜划扇形小窗菜单（按住滑到图标松手秒开，轻划停留可点选），支持四列图标宫格、贴边迷你气泡与一键上下分屏。",
   "prefs": [
     {
-      "key": "triggerAction",
-      "title": "右下角斜划动作",
-      "kind": "choice",
-      "default": "弹出应用面板",
-      "options": ["弹出应用面板", "当前应用变小窗"]
+      "key": "pinnedApps",
+      "title": "扇形快捷应用（前 5 个排进扇形，逗号隔开）",
+      "kind": "text",
+      "default": "微信,QQ,抖音,哔哩哔哩,小红书"
     },
     {
       "key": "corner",
-      "title": "斜划触发角落",
+      "title": "扇形划出角落",
       "kind": "choice",
       "default": "右下角",
       "options": ["右下角", "左下角", "左右下角"]
     },
     {
       "key": "showHint",
-      "title": "边缘显示半透明引导小细条（可轻点/左滑呼出）",
+      "title": "边缘显示半透明引导小细条（可轻点呼出扇形）",
       "kind": "switch",
       "default": true
     },
@@ -30,7 +29,7 @@
       "key": "hotzone",
       "title": "角落斜划热区范围（越大越易触发）",
       "kind": "slider",
-      "default": 72,
+      "default": 76,
       "min": 45,
       "max": 120,
       "step": 5
@@ -61,14 +60,8 @@
       "default": true
     },
     {
-      "key": "pinnedApps",
-      "title": "置顶常用应用（名称或包名，逗号隔开）",
-      "kind": "text",
-      "default": "微信,QQ,抖音,哔哩哔哩,小红书,Safari"
-    },
-    {
       "kind": "note",
-      "title": "使用前请在 jinsb 里同时开启自带的 MilkyWay，并保持 Log 页右上角齿轮中的 Stay without jinsb 为开启状态。"
+      "title": "操作说明：从右下角往左上斜划展开扇形，手指滑到图标放大后松手即开小窗；轻划松手可停在屏幕上直接点选；滑向「更多」可展开四列全部应用宫格。请确保同时开启 jinsb 自带的 MilkyWay。"
     }
   ]
 }

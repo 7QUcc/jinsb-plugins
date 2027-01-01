@@ -1,11 +1,14 @@
-// FlymeWindow (魅族自由小窗) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
-// Features:
-//  1. Flyme-style bottom-right (or bottom-left) diagonal swipe-in gesture in ANY app without blocking taps.
-//  2. Compact translucent floating launcher panel with pinned + running + installed apps (real icons).
-//  3. Quick action bar: Current App to Window, Auto Top/Bottom Split View, Collapse All to Bubbles / Close All.
-//  4. Android/Flyme styling for MilkyWay windows: large rounded corners, top pill handle, smart centering below Dynamic Island.
-//  5. Drag to left/right screen edge (or tap minimize) to dock as a compact draggable floating icon bubble.
-//  6. Tap maximize to jump straight into true fullscreen app and clean up the floating window.
+// FlymeWindow v1.1.0 (魅族自由小窗) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// Authentic Meizu Flyme Fan Dock + 4-column App Icon Grid + MilkyWay Window Enhancer
+//
+// How App Selection works (Flyme-authentic):
+//  1. Diagonal swipe inward from bottom-right (or bottom-left) corner opens a 1/4-circle frosted Fan Dock:
+//       Outer arc (4 favorite apps) + Inner arc (5th favorite app + "More" button).
+//  2. Keep finger down and slide onto any icon -> icon enlarges with highlight ring, haptic tick, and floating name pill.
+//     Release on the icon -> launches that app in a floating window immediately!
+//  3. Slide back into the corner and release -> cancels cleanly.
+//  4. Short swipe and release in neutral area (or tap edge hint) -> Fan Dock stays open for direct tapping; tap backdrop to close.
+//  5. Pick "More" -> opens a sleek 4-column icon grid of all installed apps (with Split View & Close All pills on top).
 
 const TAG = 0x4657494E;
 let active = true;
@@ -18,7 +21,7 @@ const strPref = (k, d) => { const v = pref(k); return v === null || v === undefi
 const numPref = (k, d) => { const n = Number(pref(k)); return Number.isFinite(n) && n > 0 ? n : d; };
 
 if (typeof newClass !== "function") {
-  log("需要在 jinsb Log 页右上角齿轮开启 Stay without jinsb 才能运行完整手势与面板");
+  log("需要在 jinsb Log 页右上角齿轮开启 Stay without jinsb 才能运行扇形手势与面板");
 }
 
 // ---------------- Display & Geometry ----------------
@@ -42,15 +45,6 @@ function orientation() {
   return o >= 1 && o <= 4 ? o : 1;
 }
 
-function screenSize() {
-  const s = sceneNow();
-  const b = s ? s.screen().bounds() : cls("UIScreen").mainScreen().bounds();
-  const o = orientation();
-  const w = Number(b[2]) || 393, h = Number(b[3]) || 852;
-  const land = o >= 3;
-  return land ? [Math.max(w, h), Math.min(w, h)] : [Math.min(w, h), Math.max(w, h)];
-}
-
 function uprightSize() {
   const s = sceneNow();
   const b = s ? s.screen().bounds() : cls("UIScreen").mainScreen().bounds();
@@ -58,11 +52,15 @@ function uprightSize() {
   return [Math.min(w, h), Math.max(w, h)];
 }
 
+function screenSize() {
+  const [W, H] = uprightSize();
+  return orientation() >= 3 ? [H, W] : [W, H];
+}
+
 function screenScale() {
   try { return Number(cls("UIScreen").mainScreen().scale()) || 3; } catch (e) { return 3; }
 }
 
-// Convert an interface-oriented rect into fixed upright window coordinates (same math as jinsb ClipLog)
 function toFixedRect(rect, o) {
   const [W, H] = uprightSize();
   const side = o >= 3;
@@ -74,7 +72,6 @@ function toFixedRect(rect, o) {
   return [W / 2 + cx - a / 2, H / 2 + cy - b / 2, a, b];
 }
 
-// Convert a fixed upright screen point into current interface coordinates
 function fixedPointToInterface(pt, o) {
   const [W, H] = uprightSize();
   const fx = Number(pt[0]), fy = Number(pt[1]);
@@ -93,7 +90,6 @@ function fixedVecToInterface(vec, o) {
 }
 
 function safeInsets(o) {
-  // iPhone 14 Pro / Dynamic Island portrait defaults: top 60, bottom 34
   if (o >= 3) return { top: 18, bottom: 24, left: 54, right: 54 };
   const [, H] = screenSize();
   return H >= 812 ? { top: 60, bottom: 34, left: 8, right: 8 } : { top: 24, bottom: 12, left: 8, right: 8 };
@@ -115,6 +111,16 @@ function haptic(style) {
   });
 }
 
+function orientContainer(view, W, H, o) {
+  const side = o >= 3;
+  const angle = [0, 0, Math.PI, Math.PI / 2, -Math.PI / 2][o];
+  const c = Math.cos(angle), s = Math.sin(angle);
+  view.setTransform_([1, 0, 0, 1, 0, 0]);
+  view.setBounds_([0, 0, W, H]);
+  view.setCenter_(side ? [H / 2, W / 2] : [W / 2, H / 2]);
+  view.setTransform_([c, s, -s, c, 0, 0]);
+}
+
 // ---------------- App Discovery & Icons ----------------
 const COMMON_SYSTEM_APPS = [
   "com.apple.mobilesafari",
@@ -131,7 +137,7 @@ const COMMON_SYSTEM_APPS = [
 ];
 
 const iconCache = cls("NSCache").alloc().init();
-iconCache.setCountLimit_(120);
+iconCache.setCountLimit_(140);
 let appEntries = [];
 
 function getAppIcon(bid) {
@@ -153,28 +159,18 @@ function getRunningBundleIDs() {
   const running = new Set();
   safe("runningApps", () => {
     const ctrl = cls("SBApplicationController").sharedInstance();
-    if (!ctrl) return;
-    const list = ctrl.respondsToSelector_("runningApplications") ? ctrl.runningApplications() : null;
-    if (list) {
-      for (const a of list) {
-        const bid = a && a.bundleIdentifier ? String(a.bundleIdentifier()) : "";
-        if (bid) running.add(bid);
-      }
+    if (!ctrl || !ctrl.respondsToSelector_("runningApplications")) return;
+    for (const a of ctrl.runningApplications() || []) {
+      const bid = a && a.bundleIdentifier ? String(a.bundleIdentifier()) : "";
+      if (bid) running.add(bid);
     }
   });
   return running;
 }
 
-function frontmostBundleID() {
-  return safe("frontmost", () => {
-    const a = app()._accessibilityFrontMostApplication();
-    return a ? String(a.bundleIdentifier()) : null;
-  });
-}
-
 function refreshAppList() {
   const running = getRunningBundleIDs();
-  const pinnedRaw = strPref("pinnedApps", "微信,QQ,抖音,哔哩哔哩,小红书,Safari")
+  const pinnedRaw = strPref("pinnedApps", "微信,QQ,抖音,哔哩哔哩,小红书")
     .split(/[,，\n]+/)
     .map(s => s.trim().toLowerCase())
     .filter(Boolean);
@@ -202,13 +198,7 @@ function refreshAppList() {
           break;
         }
       }
-      list.push({
-        bid,
-        name,
-        running: running.has(bid),
-        pinIndex,
-        isUser
-      });
+      list.push({ bid, name, running: running.has(bid), pinIndex, isUser });
     }
   });
 
@@ -226,10 +216,6 @@ function refreshAppList() {
 }
 
 // ---------------- MilkyWay Window Control ----------------
-function hasMilkyWay() {
-  return !!(cls("MWPassthroughWindow") || cls("MWWindowView"));
-}
-
 function getMWWindows() {
   const out = [];
   safe("getMWWindows", () => {
@@ -238,8 +224,7 @@ function getMWWindows() {
     if (!PW || !WV) return;
     const holder = PW.contentHolder();
     if (!holder) return;
-    const subs = holder.subviews() || [];
-    for (const v of subs) {
+    for (const v of holder.subviews() || []) {
       if (v && v.isKindOfClass_(WV)) out.push(v);
     }
   });
@@ -248,18 +233,15 @@ function getMWWindows() {
 
 function findMWWindow(bid) {
   for (const w of getMWWindows()) {
-    try {
-      if (String(w.bundleIdentifier()) === bid) return w;
-    } catch (e) {}
+    try { if (String(w.bundleIdentifier()) === bid) return w; } catch (e) {}
   }
   return null;
 }
 
 function openAppInWindow(bid) {
   if (!bid) return;
-  log("准备小窗打开: " + bid);
+  log("小窗打开: " + bid);
 
-  // If already docked as a bubble, restore it immediately
   if (bubbles.has(bid)) {
     restoreBubble(bid);
     return;
@@ -282,36 +264,29 @@ function openAppInWindow(bid) {
     item.setBundleIdentifierToLaunch_(bid);
     item.setLocalizedTitle_("Open in Window");
 
-    // 1. iOS 17-27 primary path: instance method hooked by MilkyWay
     const provider = cls("SBHIconViewApplicationShortcutsContextMenuProvider");
     if (provider) {
       if (provider.instancesRespondToSelector_("shouldActivateApplicationShortcutItem:atIndex:forIconView:")) {
         let inst = null;
         try { inst = provider.alloc().init(); } catch (e) { inst = null; }
-        if (!inst) {
-          try { inst = provider.alloc(); } catch (e) { inst = null; }
-        }
+        if (!inst) { try { inst = provider.alloc(); } catch (e) { inst = null; } }
         if (inst) {
           inst.shouldActivateApplicationShortcutItem_atIndex_forIconView_(item, 0, null);
           triggered = true;
-          log("已通过 iOS 27 ContextMenuProvider 唤起小窗: " + bid);
           return;
         }
       }
       if (provider.respondsToSelector_("activateShortcut:withBundleIdentifier:forIconView:")) {
         provider.activateShortcut_withBundleIdentifier_forIconView_(item, bid, null);
         triggered = true;
-        log("已通过 ContextMenuProvider 类方法唤起小窗: " + bid);
         return;
       }
     }
 
-    // 2. Fallback path: SBIconView class method
     const iconView = cls("SBIconView");
     if (iconView && iconView.respondsToSelector_("activateShortcut:withBundleIdentifier:forIconView:")) {
       iconView.activateShortcut_withBundleIdentifier_forIconView_(item, bid, null);
       triggered = true;
-      log("已通过 SBIconView 唤起小窗: " + bid);
     }
   });
 
@@ -320,80 +295,40 @@ function openAppInWindow(bid) {
     return;
   }
 
-  // MWWindowView is lazily created in SpringBoard on the very first window open:
-  // attach styling / bubble hooks right after the first window appears.
   after(0.8, () => { if (active) { ensureMWHooks(); for (const w of getMWWindows()) styleMWWindow(w); } });
   after(1.8, () => { if (active) { ensureMWHooks(); for (const w of getMWWindows()) styleMWWindow(w); } });
-}
-
-function goHome() {
-  safe("goHome", () => {
-    const sm = cls("SBMainSwitcherViewController").sharedInstance();
-    const layoutCls = cls("SBAppLayout");
-    if (sm && layoutCls && sm.respondsToSelector_("_dismissSwitcherNoninteractivelyToAppLayout:dismissFloatingSwitcher:animated:")) {
-      sm._dismissSwitcherNoninteractivelyToAppLayout_dismissFloatingSwitcher_animated_(layoutCls.homeScreenAppLayout(), true, true);
-      return;
-    }
-    const uiApp = app();
-    if (uiApp && uiApp.respondsToSelector_("_returnToHomeScreen")) {
-      uiApp._returnToHomeScreen();
-      return;
-    }
-    const uiCtrl = cls("SBUIController");
-    if (uiCtrl && uiCtrl.respondsToSelector_("sharedInstance")) {
-      const inst = uiCtrl.sharedInstance();
-      if (inst && inst.respondsToSelector_("clickedMenuButton")) inst.clickedMenuButton();
-    }
-  });
-}
-
-function windowCurrentApp() {
-  const bid = frontmostBundleID();
-  if (!bid) {
-    log("当前已经在桌面，没有可缩成小窗的前台应用");
-    openPanel();
-    return;
-  }
-  haptic(1);
-  openAppInWindow(bid);
-  after(0.25, goHome);
 }
 
 // ---------------- Auto Top/Bottom Split View ----------------
 function arrangeSplitView() {
   const wins = getMWWindows();
   if (!wins.length) {
-    log("当前没有打开的小窗，请先点选 1 或 2 个应用");
+    log("当前没有打开的小窗");
     return;
   }
-  // Restore any docked bubbles first
   for (const bid of [...bubbles.keys()]) restoreBubble(bid, true);
 
   const o = orientation();
   const [W, H] = screenSize();
   const ins = safeInsets(o);
   const gap = 8;
-  const usableX = ins.left;
-  const usableY = ins.top;
+  const usableX = ins.left, usableY = ins.top;
   const usableW = W - ins.left - ins.right;
   const usableH = H - ins.top - ins.bottom;
 
   haptic(1);
   animate(0.26, () => {
     if (o >= 3 && wins.length >= 2) {
-      // Landscape: left / right split
       const halfW = Math.floor((usableW - gap) / 2);
       wins[0].setFrame_([usableX, usableY, halfW, usableH]);
       wins[1].setFrame_([usableX + halfW + gap, usableY, usableW - halfW - gap, usableH]);
       wins[0].layoutSubviews();
       wins[1].layoutSubviews();
     } else if (wins.length === 1) {
-      // Portrait 1 window: top 47% split so user can use current fullscreen app below
       const topH = Math.floor(usableH * 0.47);
       wins[0].setFrame_([usableX, usableY, usableW, topH]);
       wins[0].layoutSubviews();
     } else {
-      // Portrait 2+ windows: top 50% + bottom 50%
       const halfH = Math.floor((usableH - gap) / 2);
       const a = wins[wins.length - 2], b = wins[wins.length - 1];
       a.setFrame_([usableX, usableY, usableW, halfH]);
@@ -402,13 +337,11 @@ function arrangeSplitView() {
       b.layoutSubviews();
     }
   });
-  log("已自动排布分屏布局 (" + wins.length + " 个窗口)");
 }
 
 // ---------------- Android / Flyme Window Styling & Edge Bubbles ----------------
-const styledWindows = new WeakSet();
-const bubbles = new Map(); // bid -> { win, view, mw, savedFrame, side, yRatio }
-let BubbleHandler = null;
+const bubbles = new Map();
+let BubbleHandler = null, bubbleTargetObj = null;
 
 function defaultSizeRatio() {
   const s = strPref("windowSize", "中 (68%)");
@@ -429,7 +362,6 @@ function styleMWWindow(w) {
     const bar = w.titleBar();
     if (bar) {
       bar.setBackgroundColor_(rgba(0.11, 0.11, 0.13, 0.88));
-      // Add a sleek Flyme/HyperOS top pill drag handle once
       const PILL_TAG = 918273;
       if (!bar.viewWithTag_(PILL_TAG)) {
         const bf = bar.bounds();
@@ -438,12 +370,12 @@ function styleMWWindow(w) {
         pill.setTag_(PILL_TAG);
         pill.setBackgroundColor_(rgba(1, 1, 1, 0.55));
         pill.layer().setCornerRadius_(2);
-        pill.setAutoresizingMask_(1 | 4); // flexible left & right margin -> stays centered
+        pill.setAutoresizingMask_(1 | 4);
         pill.setUserInteractionEnabled_(false);
         bar.addSubview_(pill);
       }
       const lbl = w.titleLabel();
-      if (lbl) lbl.setAlpha_(0.0); // hide cluttered text, keep clean pill
+      if (lbl) lbl.setAlpha_(0.0);
     }
   });
 }
@@ -483,11 +415,7 @@ function ensureBubbleHandler() {
       const v = g.view();
       if (!v) return;
       for (const [bid, info] of bubbles.entries()) {
-        if (info.view && info.view.isEqual_(v)) {
-          haptic(0);
-          restoreBubble(bid);
-          return;
-        }
+        if (info.view && info.view.isEqual_(v)) { haptic(0); restoreBubble(bid); return; }
       }
     }],
     "fw_bubbleLong:": ["v24@0:8@16", (self, orig, g) => {
@@ -507,21 +435,20 @@ function ensureBubbleHandler() {
     "fw_bubblePan:": ["v24@0:8@16", (self, orig, g) => {
       const v = g.view();
       if (!v) return;
-      let targetBid = null, info = null;
-      for (const [bid, b] of bubbles.entries()) {
-        if (b.view && b.view.isEqual_(v)) { targetBid = bid; info = b; break; }
+      let info = null;
+      for (const b of bubbles.values()) {
+        if (b.view && b.view.isEqual_(v)) { info = b; break; }
       }
       if (!info) return;
       const st = Number(g.state());
-      const [W, H] = screenSize();
       const o = orientation();
+      const [W, H] = screenSize();
       const ins = safeInsets(o);
       const trans = g.translationInView_(info.win);
       const curF = info.win.frame();
       const [ix, iy] = fixedPointToInterface([curF[0], curF[1]], o);
       const [dx, dy] = fixedVecToInterface(trans, o);
-      const newX = ix + dx;
-      const newY = iy + dy;
+      const newX = ix + dx, newY = iy + dy;
       g.setTranslation_inView_([0, 0], info.win);
       const size = 54;
       if (st === 2) {
@@ -529,23 +456,19 @@ function ensureBubbleHandler() {
         const clampX = Math.max(0, Math.min(W - size, newX));
         info.win.setFrame_(toFixedRect([clampX, clampY, size, size], o));
       } else if (st === 3 || st === 4) {
-        const midX = newX + size / 2;
-        info.side = midX < W / 2 ? 0 : 1;
+        info.side = (newX + size / 2) < W / 2 ? 0 : 1;
         const snapX = info.side === 0 ? 4 : W - size - 4;
         const clampY = Math.max(ins.top + 8, Math.min(H - ins.bottom - size - 8, newY));
-        info.yRatio = clampY / H;
         animate(0.22, () => info.win.setFrame_(toFixedRect([snapX, clampY, size, size], o)));
       }
     }]
   });
 }
 
-let bubbleTargetObj = null;
 function dockToBubble(mw, preferredSide) {
   if (!mw || typeof newClass !== "function") return;
   const bid = safe("mwBid", () => String(mw.bundleIdentifier() || ""));
-  if (!bid) return;
-  if (bubbles.has(bid)) return;
+  if (!bid || bubbles.has(bid)) return;
   ensureBubbleHandler();
   if (!bubbleTargetObj && BubbleHandler) bubbleTargetObj = BubbleHandler.alloc().init();
 
@@ -585,7 +508,7 @@ function dockToBubble(mw, preferredSide) {
     if (img) {
       const iv = cls("UIImageView").alloc().initWithFrame_([7, 7, size - 14, size - 14]);
       iv.setImage_(img);
-      iv.setContentMode_(2);
+      iv.setContentMode_(1);
       iv.setClipsToBounds_(true);
       iv.layer().setCornerRadius_(10);
       box.addSubview_(iv);
@@ -598,29 +521,22 @@ function dockToBubble(mw, preferredSide) {
       box.addSubview_(lb);
     }
 
-    const tap = cls("UITapGestureRecognizer").alloc().initWithTarget_action_(bubbleTargetObj, "fw_bubbleTap:");
-    box.addGestureRecognizer_(tap);
-    const lp = cls("UILongPressGestureRecognizer").alloc().initWithTarget_action_(bubbleTargetObj, "fw_bubbleLong:");
-    box.addGestureRecognizer_(lp);
-    const pan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(bubbleTargetObj, "fw_bubblePan:");
-    box.addGestureRecognizer_(pan);
+    box.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(bubbleTargetObj, "fw_bubbleTap:"));
+    box.addGestureRecognizer_(cls("UILongPressGestureRecognizer").alloc().initWithTarget_action_(bubbleTargetObj, "fw_bubbleLong:"));
+    box.addGestureRecognizer_(cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(bubbleTargetObj, "fw_bubblePan:"));
 
     bWin.addSubview_(box);
     bWin.setHidden_(false);
-
     mw.setHidden_(true);
-    bubbles.set(bid, { win: bWin, view: box, mw, savedFrame, side, yRatio: y / H });
+    bubbles.set(bid, { win: bWin, view: box, mw, savedFrame, side });
     haptic(0);
-    log("小窗已贴边变气泡: " + bid);
   });
 }
 
 function removeBubble(bid) {
   const info = bubbles.get(bid);
   if (!info) return;
-  safe("removeBubble", () => {
-    if (info.win) info.win.setHidden_(true);
-  });
+  safe("removeBubble", () => { if (info.win) info.win.setHidden_(true); });
   bubbles.delete(bid);
 }
 
@@ -643,34 +559,19 @@ function restoreBubble(bid, silent) {
       mw.setFrame_([x, y, w, h]);
       mw.layoutSubviews();
     } else {
-      animate(0.22, () => {
-        mw.setFrame_([x, y, w, h]);
-        mw.layoutSubviews();
-      });
+      animate(0.22, () => { mw.setFrame_([x, y, w, h]); mw.layoutSubviews(); });
     }
     if (mw.superview()) mw.superview().bringSubviewToFront_(mw);
   });
 }
 
-function toggleAllBubbles() {
-  const wins = getMWWindows();
-  const visible = wins.filter(w => { try { return !w.isHidden(); } catch (e) { return false; } });
-  if (visible.length > 0) {
-    for (const w of visible) dockToBubble(w);
-  } else if (bubbles.size > 0) {
-    for (const bid of [...bubbles.keys()]) restoreBubble(bid);
-  }
-}
-
 function closeAllWindows() {
   for (const bid of [...bubbles.keys()]) removeBubble(bid);
-  for (const w of getMWWindows()) {
-    safe("closeAll", () => w.closeButtonAction_(null));
-  }
+  for (const w of getMWWindows()) safe("closeAll", () => w.closeButtonAction_(null));
   haptic(1);
 }
 
-// ---------------- Hook MilkyWay Windows (with lazy retry) ----------------
+// ---------------- Hook MilkyWay Windows (lazy retry) ----------------
 let mwHooksInstalled = false;
 function ensureMWHooks() {
   if (mwHooksInstalled) return true;
@@ -679,11 +580,7 @@ function ensureMWHooks() {
   const okInit = hook("MWWindowView", "initWithContentView:identifier:scene:", (self, orig, cv, bid, sc) => {
     const res = orig();
     if (active && res) {
-      after(0.12, () => {
-        if (!active) return;
-        styleMWWindow(res);
-        positionNewWindow(res);
-      });
+      after(0.12, () => { if (active) { styleMWWindow(res); positionNewWindow(res); } });
     }
     return res;
   });
@@ -696,13 +593,9 @@ function ensureMWHooks() {
     safe("panEndDock", () => {
       const [W] = screenSize();
       const f = self.frame();
-      const x = Number(f[0]), w = Number(f[2]);
-      const cx = x + w / 2;
-      if (cx < 62 || x < -w * 0.32) {
-        dockToBubble(self, 0);
-      } else if (cx > W - 62 || x + w > W + w * 0.32) {
-        dockToBubble(self, 1);
-      }
+      const x = Number(f[0]), w = Number(f[2]), cx = x + w / 2;
+      if (cx < 62 || x < -w * 0.32) dockToBubble(self, 0);
+      else if (cx > W - 62 || x + w > W + w * 0.32) dockToBubble(self, 1);
     });
   });
 
@@ -736,69 +629,340 @@ function ensureMWHooks() {
 
   mwHooksInstalled = !!okInit;
   if (mwHooksInstalled) {
-    log("已接管 MilkyWay 小窗样式与贴边气泡");
-    // Style any already-open windows
     for (const w of getMWWindows()) styleMWWindow(w);
   }
   return mwHooksInstalled;
 }
 
-// ---------------- Flyme Launcher Panel UI ----------------
-let PanelCls = null, panelWin = null, backdropWin = null, panelCard = null, tableView = null, statusLbl = null;
-let panelOpen = false, panelW = 336, panelH = 440, panelOrient = 1;
+// ============================================================
+// Authentic Flyme Fan Dock (双圈扇形小窗菜单)
+// ============================================================
+// Layout around corner anchor (cx, cy):
+//   Outer arc (radius 186): 4 favorite apps at angles -102, -124, -146, -168 deg (right corner)
+//   Inner arc (radius 112): 5th favorite app at -118 deg, "More" button at -152 deg
+//   Mirrored cleanly when triggered from bottom-left corner.
+const FAN_SLOTS_RIGHT = [
+  { r: 186, deg: -102 },
+  { r: 186, deg: -124 },
+  { r: 186, deg: -146 },
+  { r: 186, deg: -168 },
+  { r: 112, deg: -118 },
+  { r: 112, deg: -152 } // slot 5 = "More"
+];
+const FAN_ICON_SIZE = 54;
+const FAN_BG_RADIUS = 232;
 
-function makeActionButton(frame, title, bgColor, target, action) {
+let FanHandlerCls = null, fanHandler = null;
+let fanWin = null, fanRoot = null, fanDisc = null, fanPill = null, fanPillLbl = null;
+let fanOpen = false, fanSide = 1; // 1 = right, 0 = left
+let fanAnchor = [390, 846], fanItems = [], fanSelected = -1;
+
+function fanSlotCenter(slotIdx, anchor, side) {
+  const spec = FAN_SLOTS_RIGHT[slotIdx];
+  const deg = side === 1 ? spec.deg : (-180 - spec.deg);
+  const rad = deg * Math.PI / 180;
+  return [
+    Math.round(anchor[0] + spec.r * Math.cos(rad)),
+    Math.round(anchor[1] + spec.r * Math.sin(rad))
+  ];
+}
+
+function ensureFanUI(scene) {
+  if (fanWin || typeof newClass !== "function") return;
+  FanHandlerCls = newClass("FWFanDockHandler", "NSObject", {
+    "fw_fanBgTap:": ["v24@0:8@16", () => closeFan()],
+    "fw_fanSlotTap:": ["v24@0:8@16", (self, orig, btn) => {
+      const idx = Number(btn.tag()) - 2000;
+      activateFanSlot(idx);
+    }]
+  });
+  fanHandler = FanHandlerCls.alloc().init();
+
+  const [W, H] = screenSize();
+  fanWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
+  fanWin.setWindowLevel_(1103);
+  fanWin.setTag_(TAG + 10);
+  fanWin.setBackgroundColor_(color("clearColor"));
+  fanWin.setFrame_(toFixedRect([0, 0, W, H], orientation()));
+  fanWin.setHidden_(true);
+
+  fanRoot = cls("UIView").alloc().initWithFrame_([0, 0, W, H]);
+  fanRoot.setBackgroundColor_(rgba(0, 0, 0, 0.22));
+  fanRoot.setClipsToBounds_(true);
+  fanRoot.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(fanHandler, "fw_fanBgTap:"));
+  fanWin.addSubview_(fanRoot);
+
+  // Quarter-circle frosted glass fan disc (a large circle centered at the screen corner)
+  const d = FAN_BG_RADIUS * 2;
+  fanDisc = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
+  fanDisc.setFrame_([0, 0, d, d]);
+  fanDisc.setClipsToBounds_(true);
+  fanDisc.layer().setCornerRadius_(FAN_BG_RADIUS);
+  fanDisc.layer().setBorderWidth_(1.0);
+  fanDisc.layer().setBorderColor_(rgba(1, 1, 1, 0.30).CGColor());
+  fanDisc.setUserInteractionEnabled_(false);
+  fanRoot.addSubview_(fanDisc);
+
+  // Floating name pill above the fan arc
+  fanPill = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
+  fanPill.setFrame_([0, 0, 140, 32]);
+  fanPill.setClipsToBounds_(true);
+  fanPill.layer().setCornerRadius_(16);
+  fanPill.layer().setBorderWidth_(0.8);
+  fanPill.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
+  fanPill.setUserInteractionEnabled_(false);
+  fanPillLbl = cls("UILabel").alloc().initWithFrame_([12, 0, 116, 32]);
+  fanPillLbl.setTextAlignment_(1);
+  fanPillLbl.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
+  fanPillLbl.setTextColor_(color("labelColor"));
+  fanPill.contentView().addSubview_(fanPillLbl);
+  fanRoot.addSubview_(fanPill);
+}
+
+function clearFanItemViews() {
+  for (const it of fanItems) {
+    safe("rmFan", () => { if (it.btn) it.btn.removeFromSuperview(); });
+  }
+  fanItems = [];
+  fanSelected = -1;
+}
+
+function buildFanItemButton(slotIdx, entry, isMore, startCenter) {
+  const s = FAN_ICON_SIZE;
+  const b = cls("UIButton").buttonWithType_(0);
+  b.setTag_(2000 + slotIdx);
+  b.setBounds_([0, 0, s, s]);
+  b.setCenter_(startCenter);
+  b.setClipsToBounds_(true);
+  b.layer().setCornerRadius_(s / 2);
+  b.layer().setBorderWidth_(1.5);
+  b.layer().setBorderColor_(rgba(1, 1, 1, 0.40).CGColor());
+  b.addTarget_action_forControlEvents_(fanHandler, "fw_fanSlotTap:", 64);
+
+  if (isMore) {
+    b.setBackgroundColor_(rgba(0.16, 0.48, 0.98, 0.90));
+    const lbl = cls("UILabel").alloc().initWithFrame_([0, 0, s, s]);
+    lbl.setText_("更多");
+    lbl.setTextAlignment_(1);
+    lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
+    lbl.setTextColor_(color("whiteColor"));
+    lbl.setUserInteractionEnabled_(false);
+    b.addSubview_(lbl);
+  } else {
+    b.setBackgroundColor_(rgba(1, 1, 1, 0.25));
+    const img = entry ? getAppIcon(entry.bid) : null;
+    if (img) {
+      const iv = cls("UIImageView").alloc().initWithFrame_([0, 0, s, s]);
+      iv.setImage_(img);
+      iv.setContentMode_(2);
+      iv.setUserInteractionEnabled_(false);
+      b.addSubview_(iv);
+    } else {
+      const lbl = cls("UILabel").alloc().initWithFrame_([4, 4, s - 8, s - 8]);
+      lbl.setText_(entry ? entry.name.slice(0, 2) : "App");
+      lbl.setTextAlignment_(1);
+      lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(13));
+      lbl.setTextColor_(color("labelColor"));
+      lbl.setUserInteractionEnabled_(false);
+      b.addSubview_(lbl);
+    }
+  }
+  fanRoot.addSubview_(b);
+  return b;
+}
+
+function updateFanPill(text, show) {
+  if (!fanPill || !fanPillLbl) return;
+  fanPillLbl.setText_(text || "");
+  fanPill.setAlpha_(show ? 1 : 0);
+}
+
+function highlightFanSlot(idx) {
+  if (idx === fanSelected) return;
+  const prev = fanSelected;
+  fanSelected = idx;
+  if (idx >= 0) haptic(0);
+
+  animate(0.14, () => {
+    if (prev >= 0 && fanItems[prev]) {
+      const b = fanItems[prev].btn;
+      b.setTransform_([1, 0, 0, 1, 0, 0]);
+      b.layer().setBorderWidth_(1.5);
+      b.layer().setBorderColor_(rgba(1, 1, 1, 0.40).CGColor());
+    }
+    if (idx >= 0 && fanItems[idx]) {
+      const it = fanItems[idx];
+      const b = it.btn;
+      b.setTransform_([1.26, 0, 0, 1.26, 0, 0]);
+      b.layer().setBorderWidth_(2.6);
+      b.layer().setBorderColor_(rgba(0.24, 0.62, 1.0, 0.98).CGColor());
+      fanRoot.bringSubviewToFront_(b);
+      updateFanPill(it.isMore ? "更多应用" : it.entry.name, true);
+    } else {
+      updateFanPill("滑向图标松手即开", true);
+    }
+  });
+}
+
+function openFan(side) {
+  if (!active || typeof newClass !== "function") return;
+  closeGrid();
+  ensureMWHooks();
+  const scene = sceneNow();
+  if (!scene) return;
+  ensureFanUI(scene);
+  if (!fanWin) return;
+
+  refreshAppList();
+  const o = orientation();
+  const [W, H] = screenSize();
+  fanSide = side === 0 ? 0 : 1;
+  fanAnchor = fanSide === 1 ? [W - 3, H - 6] : [3, H - 6];
+
+  safe("openFan", () => {
+    if (!scene.isEqual_(fanWin.windowScene())) fanWin.setWindowScene_(scene);
+    fanWin.setFrame_(toFixedRect([0, 0, W, H], o));
+    orientContainer(fanRoot, W, H, o);
+
+    clearFanItemViews();
+
+    // Position frosted quarter-circle disc at corner
+    fanDisc.setTransform_([0.2, 0, 0, 0.2, 0, 0]);
+    fanDisc.setCenter_(fanAnchor);
+    fanDisc.setAlpha_(0);
+
+    // Position floating name pill cleanly above the fan arc
+    const pillW = 148, pillH = 32;
+    const pillX = fanSide === 1 ? Math.max(16, W - 210) : Math.min(W - pillW - 16, 62);
+    const pillY = Math.max(safeInsets(o).top + 12, H - FAN_BG_RADIUS - 48);
+    fanPill.setFrame_([pillX, pillY, pillW, pillH]);
+    fanPillLbl.setFrame_([10, 0, pillW - 20, pillH]);
+    updateFanPill("滑向图标松手即开", true);
+
+    // Populate 5 favorite apps + 1 "More" button
+    const top5 = appEntries.slice(0, 5);
+    for (let i = 0; i < 6; i++) {
+      const isMore = i === 5 || !top5[i];
+      const entry = isMore ? null : top5[i];
+      if (isMore && i < 5) continue;
+      const targetCenter = fanSlotCenter(i, fanAnchor, fanSide);
+      const btn = buildFanItemButton(i, entry, isMore, fanAnchor);
+      btn.setAlpha_(0);
+      btn.setTransform_([0.4, 0, 0, 0.4, 0, 0]);
+      fanItems.push({ idx: i, isMore, entry, center: targetCenter, btn });
+    }
+
+    fanRoot.setAlpha_(0);
+    fanWin.setHidden_(false);
+    fanOpen = true;
+
+    animate(0.22, () => {
+      fanRoot.setAlpha_(1);
+      fanDisc.setAlpha_(1);
+      fanDisc.setTransform_([1, 0, 0, 1, 0, 0]);
+      for (const it of fanItems) {
+        it.btn.setCenter_(it.center);
+        it.btn.setAlpha_(1);
+        it.btn.setTransform_([1, 0, 0, 1, 0, 0]);
+      }
+    });
+  });
+}
+
+function closeFan() {
+  if (!fanOpen) return;
+  fanOpen = false;
+  fanSelected = -1;
+  safe("closeFan", () => {
+    animate(0.16, () => {
+      fanRoot.setAlpha_(0);
+      fanDisc.setTransform_([0.3, 0, 0, 0.3, 0, 0]);
+      for (const it of fanItems) {
+        it.btn.setCenter_(fanAnchor);
+        it.btn.setAlpha_(0);
+        it.btn.setTransform_([0.4, 0, 0, 0.4, 0, 0]);
+      }
+    });
+    after(0.18, () => {
+      if (!fanOpen && fanWin) fanWin.setHidden_(true);
+    });
+  });
+}
+
+function activateFanSlot(idx) {
+  const it = fanItems.find(x => x.idx === idx);
+  if (!it) { closeFan(); return; }
+  haptic(1);
+  closeFan();
+  if (it.isMore) {
+    after(0.14, openGrid);
+  } else if (it.entry) {
+    after(0.12, () => openAppInWindow(it.entry.bid));
+  }
+}
+
+function hitTestFan(ix, iy) {
+  // 1. Direct magnetic circle hit (works for both inner and outer arcs)
+  let best = -1, bestDist = 48;
+  for (let i = 0; i < fanItems.length; i++) {
+    const [cx, cy] = fanItems[i].center;
+    const d = Math.hypot(ix - cx, iy - cy);
+    if (d < bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  }
+  if (best >= 0) return best;
+
+  // 2. Flyme radial-ray capture: if thumb sweeps slightly past the outer arc along an icon's angle, still lock onto it!
+  const distFromAnchor = Math.hypot(ix - fanAnchor[0], iy - fanAnchor[1]);
+  if (distFromAnchor >= 148 && distFromAnchor <= 285) {
+    const deg = Math.atan2(iy - fanAnchor[1], ix - fanAnchor[0]) * 180 / Math.PI;
+    let bestAngDiff = 14;
+    for (let i = 0; i < fanItems.length; i++) {
+      const slotIdx = fanItems[i].idx;
+      if (slotIdx >= 4) continue; // outer arc slots 0..3
+      const specDeg = fanSide === 1 ? FAN_SLOTS_RIGHT[slotIdx].deg : (-180 - FAN_SLOTS_RIGHT[slotIdx].deg);
+      let diff = Math.abs(deg - specDeg);
+      if (diff > 180) diff = 360 - diff;
+      if (diff < bestAngDiff) {
+        bestAngDiff = diff;
+        best = i;
+      }
+    }
+  }
+  return best;
+}
+
+// ============================================================
+// 4-Column App Icon Grid ("更多应用" 清爽宫格抽屉)
+// ============================================================
+let GridHandlerCls = null, gridHandler = null;
+let gridBgWin = null, gridWin = null, gridCard = null, gridScroll = null, gridContent = null;
+let gridOpen = false, gridW = 354, gridH = 470, gridOrient = 1;
+
+function makePillBtn(frame, title, bg, target, action) {
   const b = cls("UIButton").buttonWithType_(1);
   b.setFrame_(frame);
   b.setTitle_forState_(title, 0);
   b.setTitleColor_forState_(color("whiteColor"), 0);
-  b.titleLabel().setFont_(cls("UIFont").boldSystemFontOfSize_(13));
-  b.setBackgroundColor_(bgColor);
-  b.layer().setCornerRadius_(12);
+  b.titleLabel().setFont_(cls("UIFont").boldSystemFontOfSize_(12));
+  b.setBackgroundColor_(bg);
+  b.layer().setCornerRadius_(13);
   b.addTarget_action_forControlEvents_(target, action, 64);
   return b;
 }
 
-function buildPanel(scene) {
-  if (panelWin || typeof newClass !== "function") return;
-  PanelCls = newClass("FWPanelControllerView", "UIView", {
-    "fw_close:": ["v24@0:8@16", () => closePanel()],
-    "fw_curWin:": ["v24@0:8@16", () => { closePanel(); after(0.1, windowCurrentApp); }],
-    "fw_split:": ["v24@0:8@16", () => { closePanel(); after(0.1, arrangeSplitView); }],
-    "fw_bubbles:": ["v24@0:8@16", () => { closePanel(); after(0.1, toggleAllBubbles); }],
-    "fw_closeAll:": ["v24@0:8@16", () => { closePanel(); after(0.1, closeAllWindows); }],
-    "numberOfSectionsInTableView:": ["q24@0:8@16", () => 1],
-    "tableView:numberOfRowsInSection:": ["q32@0:8@16q24", () => appEntries.length],
-    "tableView:cellForRowAtIndexPath:": ["@32@0:8@16@24", (self, orig, tv, ip) => {
-      let cell = tv.dequeueReusableCellWithIdentifier_("fwcell");
-      if (!cell) {
-        cell = cls("UITableViewCell").alloc().initWithStyle_reuseIdentifier_(3, "fwcell");
-        cell.setBackgroundColor_(color("clearColor"));
-        cell.textLabel().setFont_(cls("UIFont").systemFontOfSize_weight_(15, 0.23));
-        cell.detailTextLabel().setFont_(cls("UIFont").systemFontOfSize_(11));
-        cell.detailTextLabel().setTextColor_(color("secondaryLabelColor"));
-        const iv = cell.imageView();
-        iv.setContentMode_(1);
-        iv.setClipsToBounds_(true);
-        iv.layer().setCornerRadius_(10);
-      }
-      const item = appEntries[Number(ip.row())];
-      if (item) {
-        cell.textLabel().setText_(item.name);
-        const tags = [];
-        if (item.pinIndex >= 0) tags.push("置顶");
-        if (item.running) tags.push("运行中");
-        if (bubbles.has(item.bid)) tags.push("已贴边");
-        cell.detailTextLabel().setText_(tags.length ? tags.join(" · ") : item.bid);
-        const img = getAppIcon(item.bid);
-        cell.imageView().setImage_(img || null);
-      }
-      return cell;
-    }],
-    "tableView:didSelectRowAtIndexPath:": ["v32@0:8@16@24", (self, orig, tv, ip) => {
-      tv.deselectRowAtIndexPath_animated_(ip, true);
-      const item = appEntries[Number(ip.row())];
-      closePanel();
+function ensureGridUI(scene) {
+  if (gridWin || typeof newClass !== "function") return;
+  GridHandlerCls = newClass("FWGridLauncherHandler", "UIView", {
+    "fw_gridClose:": ["v24@0:8@16", () => closeGrid()],
+    "fw_gridSplit:": ["v24@0:8@16", () => { closeGrid(); after(0.1, arrangeSplitView); }],
+    "fw_gridCloseAll:": ["v24@0:8@16", () => { closeGrid(); after(0.1, closeAllWindows); }],
+    "fw_gridPick:": ["v24@0:8@16", (self, orig, btn) => {
+      const idx = Number(btn.tag()) - 5000;
+      const item = appEntries[idx];
+      closeGrid();
       if (item) {
         haptic(1);
         after(0.12, () => openAppInWindow(item.bid));
@@ -806,176 +970,222 @@ function buildPanel(scene) {
     }]
   });
 
-  // Fullscreen dim/tap-outside backdrop
   const [W, H] = screenSize();
-  backdropWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
-  backdropWin.setWindowLevel_(1100);
-  backdropWin.setTag_(TAG + 1);
-  backdropWin.setBackgroundColor_(rgba(0, 0, 0, 0.24));
-  backdropWin.setFrame_(toFixedRect([0, 0, W, H], orientation()));
-  backdropWin.setHidden_(true);
+  gridBgWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
+  gridBgWin.setWindowLevel_(1100);
+  gridBgWin.setTag_(TAG + 20);
+  gridBgWin.setBackgroundColor_(rgba(0, 0, 0, 0.28));
+  gridBgWin.setFrame_(toFixedRect([0, 0, W, H], orientation()));
+  gridBgWin.setHidden_(true);
 
-  panelCard = PanelCls.alloc().initWithFrame_([0, 0, panelW, panelH]);
-  const bgTap = cls("UITapGestureRecognizer").alloc().initWithTarget_action_(panelCard, "fw_close:");
-  backdropWin.addGestureRecognizer_(bgTap);
+  gridCard = GridHandlerCls.alloc().initWithFrame_([0, 0, gridW, gridH]);
+  gridBgWin.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(gridCard, "fw_gridClose:"));
 
-  // Floating rounded glass launcher card
-  panelWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
-  panelWin.setWindowLevel_(1102);
-  panelWin.setTag_(TAG);
-  panelWin.setBackgroundColor_(color("clearColor"));
-  panelWin.setClipsToBounds_(true);
-  panelWin.layer().setCornerRadius_(26);
-  panelWin.layer().setBorderWidth_(0.8);
-  panelWin.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
-  panelWin.addSubview_(panelCard);
-  panelWin.setHidden_(true);
+  gridWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
+  gridWin.setWindowLevel_(1102);
+  gridWin.setTag_(TAG + 21);
+  gridWin.setBackgroundColor_(color("clearColor"));
+  gridWin.setClipsToBounds_(true);
+  gridWin.layer().setCornerRadius_(28);
+  gridWin.layer().setBorderWidth_(0.8);
+  gridWin.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
+  gridWin.addSubview_(gridCard);
+  gridWin.setHidden_(true);
 
   const blur = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
-  blur.setFrame_([0, 0, panelW, panelH]);
+  blur.setFrame_([0, 0, gridW, gridH]);
   blur.setAutoresizingMask_(18);
-  panelCard.addSubview_(blur);
+  gridCard.addSubview_(blur);
 
   // Header
-  const header = cls("UIView").alloc().initWithFrame_([0, 0, panelW, 50]);
+  const header = cls("UIView").alloc().initWithFrame_([0, 0, gridW, 56]);
   header.setAutoresizingMask_(2);
-  panelCard.addSubview_(header);
+  gridCard.addSubview_(header);
 
-  const grip = cls("UIView").alloc().initWithFrame_([Math.round(panelW / 2 - 20), 8, 40, 4.5]);
+  const grip = cls("UIView").alloc().initWithFrame_([Math.round(gridW / 2 - 18), 8, 36, 4]);
   grip.setBackgroundColor_(color("tertiaryLabelColor"));
-  grip.layer().setCornerRadius_(2.25);
+  grip.layer().setCornerRadius_(2);
   grip.setAutoresizingMask_(5);
   header.addSubview_(grip);
 
-  const title = cls("UILabel").alloc().initWithFrame_([18, 17, 150, 26]);
-  title.setText_("魅族自由小窗");
+  const title = cls("UILabel").alloc().initWithFrame_([18, 20, 110, 26]);
+  title.setText_("全部应用");
   title.setFont_(cls("UIFont").boldSystemFontOfSize_(18));
   header.addSubview_(title);
 
-  statusLbl = cls("UILabel").alloc().initWithFrame_([145, 21, 145, 18]);
-  statusLbl.setFont_(cls("UIFont").systemFontOfSize_(11));
-  statusLbl.setTextColor_(color("secondaryLabelColor"));
-  statusLbl.setTextAlignment_(2);
-  header.addSubview_(statusLbl);
+  const splitBtn = makePillBtn([gridW - 182, 20, 70, 26], "上下分屏", color("systemTealColor"), gridCard, "fw_gridSplit:");
+  splitBtn.setAutoresizingMask_(1);
+  header.addSubview_(splitBtn);
 
-  const closeBtn = cls("UIButton").buttonWithType_(7);
-  closeBtn.setFrame_([panelW - 42, 14, 28, 28]);
-  closeBtn.setAutoresizingMask_(1);
-  closeBtn.addTarget_action_forControlEvents_(panelCard, "fw_close:", 64);
-  header.addSubview_(closeBtn);
+  const clearBtn = makePillBtn([gridW - 104, 20, 52, 26], "全关", color("systemRedColor"), gridCard, "fw_gridCloseAll:");
+  clearBtn.setAutoresizingMask_(1);
+  header.addSubview_(clearBtn);
 
-  const swipeDown = cls("UISwipeGestureRecognizer").alloc().initWithTarget_action_(panelCard, "fw_close:");
-  swipeDown.setDirection_(8);
-  header.addGestureRecognizer_(swipeDown);
+  const xBtn = cls("UIButton").buttonWithType_(7);
+  xBtn.setFrame_([gridW - 44, 19, 28, 28]);
+  xBtn.setAutoresizingMask_(1);
+  xBtn.addTarget_action_forControlEvents_(gridCard, "fw_gridClose:", 64);
+  header.addSubview_(xBtn);
 
-  // Quick Action Bar (4 compact pills)
-  const pad = 12, gap = 7, yAct = 52, hAct = 34;
-  const bw = Math.floor((panelW - pad * 2 - gap * 3) / 4);
-  panelCard.addSubview_(makeActionButton([pad, yAct, bw, hAct], "当前小窗", color("systemBlueColor"), panelCard, "fw_curWin:"));
-  panelCard.addSubview_(makeActionButton([pad + (bw + gap), yAct, bw, hAct], "上下分屏", color("systemTealColor"), panelCard, "fw_split:"));
-  panelCard.addSubview_(makeActionButton([pad + (bw + gap) * 2, yAct, bw, hAct], "贴边/还原", color("systemOrangeColor"), panelCard, "fw_bubbles:"));
-  panelCard.addSubview_(makeActionButton([pad + (bw + gap) * 3, yAct, bw, hAct], "全关", color("systemRedColor"), panelCard, "fw_closeAll:"));
+  const down = cls("UISwipeGestureRecognizer").alloc().initWithTarget_action_(gridCard, "fw_gridClose:");
+  down.setDirection_(8);
+  header.addGestureRecognizer_(down);
 
-  // App list table
-  tableView = cls("UITableView").alloc().initWithFrame_style_([0, 96, panelW, panelH - 96], 0);
-  tableView.setAutoresizingMask_(18);
-  tableView.setBackgroundColor_(color("clearColor"));
-  tableView.setRowHeight_(64);
-  tableView.setSeparatorInset_([0, 68, 0, 14]);
-  tableView.setDataSource_(panelCard);
-  tableView.setDelegate_(panelCard);
-  panelCard.addSubview_(tableView);
+  gridScroll = cls("UIScrollView").alloc().initWithFrame_([0, 58, gridW, gridH - 58]);
+  gridScroll.setAutoresizingMask_(18);
+  gridScroll.setShowsVerticalScrollIndicator_(false);
+  gridScroll.setAlwaysBounceVertical_(true);
+  gridCard.addSubview_(gridScroll);
+
+  gridContent = cls("UIView").alloc().initWithFrame_([0, 0, gridW, 100]);
+  gridScroll.addSubview_(gridContent);
 }
 
-function layoutPanelCard(o) {
-  const side = o >= 3;
-  const angle = [0, 0, Math.PI, Math.PI / 2, -Math.PI / 2][o];
-  const c = Math.cos(angle), s = Math.sin(angle);
-  panelCard.setTransform_([1, 0, 0, 1, 0, 0]);
-  panelCard.setBounds_([0, 0, panelW, panelH]);
-  panelCard.setCenter_(side ? [panelH / 2, panelW / 2] : [panelW / 2, panelH / 2]);
-  panelCard.setTransform_([c, s, -s, c, 0, 0]);
+function populateGridIcons() {
+  if (!gridContent || !gridScroll) return;
+  safe("populateGrid", () => {
+    for (const s of gridContent.subviews() || []) s.removeFromSuperview();
+    const cols = 4;
+    const padX = 14, padTop = 8, iconS = 54, cellH = 86;
+    const colW = Math.floor((gridW - padX * 2) / cols);
+    const count = Math.min(appEntries.length, 160);
+
+    for (let i = 0; i < count; i++) {
+      const item = appEntries[i];
+      const row = Math.floor(i / cols), col = i % cols;
+      const cellX = padX + col * colW;
+      const cellY = padTop + row * cellH;
+
+      const btn = cls("UIButton").buttonWithType_(0);
+      btn.setTag_(5000 + i);
+      btn.setFrame_([cellX, cellY, colW, cellH]);
+      btn.addTarget_action_forControlEvents_(gridCard, "fw_gridPick:", 64);
+
+      const ix = Math.round((colW - iconS) / 2);
+      const img = getAppIcon(item.bid);
+      if (img) {
+        const iv = cls("UIImageView").alloc().initWithFrame_([ix, 4, iconS, iconS]);
+        iv.setImage_(img);
+        iv.setContentMode_(1);
+        iv.setClipsToBounds_(true);
+        iv.layer().setCornerRadius_(13);
+        iv.setUserInteractionEnabled_(false);
+        btn.addSubview_(iv);
+      } else {
+        const ph = cls("UILabel").alloc().initWithFrame_([ix, 4, iconS, iconS]);
+        ph.setText_(item.name.slice(0, 2));
+        ph.setTextAlignment_(1);
+        ph.setBackgroundColor_(rgba(0.5, 0.5, 0.55, 0.25));
+        ph.setClipsToBounds_(true);
+        ph.layer().setCornerRadius_(13);
+        ph.setFont_(cls("UIFont").boldSystemFontOfSize_(15));
+        ph.setUserInteractionEnabled_(false);
+        btn.addSubview_(ph);
+      }
+
+      // Small green dot indicator for running apps
+      if (item.running) {
+        const dot = cls("UIView").alloc().initWithFrame_([ix + iconS - 9, 2, 10, 10]);
+        dot.setBackgroundColor_(color("systemGreenColor"));
+        dot.layer().setCornerRadius_(5);
+        dot.layer().setBorderWidth_(1.5);
+        dot.layer().setBorderColor_(color("whiteColor").CGColor());
+        dot.setUserInteractionEnabled_(false);
+        btn.addSubview_(dot);
+      }
+
+      const nameLbl = cls("UILabel").alloc().initWithFrame_([2, 62, colW - 4, 18]);
+      nameLbl.setText_(item.name);
+      nameLbl.setTextAlignment_(1);
+      nameLbl.setFont_(cls("UIFont").systemFontOfSize_(11));
+      nameLbl.setTextColor_(color("labelColor"));
+      nameLbl.setUserInteractionEnabled_(false);
+      btn.addSubview_(nameLbl);
+
+      gridContent.addSubview_(btn);
+    }
+
+    const totalRows = Math.ceil(count / cols);
+    const totalH = Math.max(gridH - 58, padTop + totalRows * cellH + 18);
+    gridContent.setFrame_([0, 0, gridW, totalH]);
+    gridScroll.setContentSize_([gridW, totalH]);
+    gridScroll.setContentOffset_animated_([0, 0], false);
+  });
 }
 
-function panelRect(shown, o) {
+function gridRect(shown, o) {
   const [W, H] = screenSize();
   const ins = safeInsets(o);
-  const w = Math.min(346, W - 24);
-  const h = Math.min(460, H - ins.top - ins.bottom - 40);
-  panelW = w;
-  panelH = h;
-  const x = Math.round((W - w) / 2);
-  const y = shown ? (H - ins.bottom - h - 10) : (H + 20);
-  return toFixedRect([x, y, w, h], o);
+  gridW = Math.min(358, W - 22);
+  gridH = Math.min(480, H - ins.top - ins.bottom - 36);
+  const x = Math.round((W - gridW) / 2);
+  const y = shown ? (H - ins.bottom - gridH - 10) : (H + 20);
+  return toFixedRect([x, y, gridW, gridH], o);
 }
 
-function openPanel() {
+function openGrid() {
   if (!active || typeof newClass !== "function") return;
-  if (panelOpen) { closePanel(); return; }
-  ensureMWHooks();
+  if (gridOpen) { closeGrid(); return; }
   const scene = sceneNow();
   if (!scene) return;
-  buildPanel(scene);
-  if (!panelWin) return;
+  ensureGridUI(scene);
+  if (!gridWin) return;
 
   refreshAppList();
-  panelOrient = orientation();
+  gridOrient = orientation();
   const [W, H] = screenSize();
 
-  safe("showPanel", () => {
-    if (!scene.isEqual_(panelWin.windowScene())) {
-      panelWin.setWindowScene_(scene);
-      backdropWin.setWindowScene_(scene);
+  safe("openGrid", () => {
+    if (!scene.isEqual_(gridWin.windowScene())) {
+      gridWin.setWindowScene_(scene);
+      gridBgWin.setWindowScene_(scene);
     }
-    const mwReady = hasMilkyWay();
-    statusLbl.setText_(mwReady ? ("已就绪 · " + getMWWindows().length + " 小窗") : "请先开启 MilkyWay");
-    backdropWin.setFrame_(toFixedRect([0, 0, W, H], panelOrient));
-    backdropWin.setAlpha_(0);
-    backdropWin.setHidden_(false);
+    gridBgWin.setFrame_(toFixedRect([0, 0, W, H], gridOrient));
+    gridBgWin.setAlpha_(0);
+    gridBgWin.setHidden_(false);
 
-    panelWin.setFrame_(panelRect(false, panelOrient));
-    layoutPanelCard(panelOrient);
-    tableView.reloadData();
-    panelWin.setHidden_(false);
-    panelOpen = true;
+    gridWin.setFrame_(gridRect(false, gridOrient));
+    orientContainer(gridCard, gridW, gridH, gridOrient);
+    populateGridIcons();
+    gridWin.setHidden_(false);
+    gridOpen = true;
 
-    animate(0.26, () => {
-      backdropWin.setAlpha_(1);
-      panelWin.setFrame_(panelRect(true, panelOrient));
+    animate(0.24, () => {
+      gridBgWin.setAlpha_(1);
+      gridWin.setFrame_(gridRect(true, gridOrient));
     });
   });
 }
 
-function closePanel() {
-  if (!panelOpen) return;
-  panelOpen = false;
-  safe("closePanel", () => {
-    animate(0.22, () => {
-      if (backdropWin) backdropWin.setAlpha_(0);
-      if (panelWin) panelWin.setFrame_(panelRect(false, panelOrient));
+function closeGrid() {
+  if (!gridOpen) return;
+  gridOpen = false;
+  safe("closeGrid", () => {
+    animate(0.20, () => {
+      if (gridBgWin) gridBgWin.setAlpha_(0);
+      if (gridWin) gridWin.setFrame_(gridRect(false, gridOrient));
     });
-    after(0.24, () => {
-      if (!panelOpen) {
-        if (backdropWin) backdropWin.setHidden_(true);
-        if (panelWin) panelWin.setHidden_(true);
+    after(0.22, () => {
+      if (!gridOpen) {
+        if (gridBgWin) gridBgWin.setHidden_(true);
+        if (gridWin) gridWin.setHidden_(true);
       }
     });
   });
 }
 
-// ---------------- Flyme Bottom-Corner Diagonal Swipe Gesture + Optional Edge Hint ----------------
-let GestureCls = null, gestureDelegate = null, sysGestures = [], hintWin = null, lastTriggerAt = 0;
+// ============================================================
+// Flyme Corner Diagonal Swipe Gesture (Press-Slide-Release + Tap)
+// ============================================================
+let GestureCls = null, gestureDelegate = null, sysGestures = [], hintWin = null;
+let dragSide = 1;
 
-function triggerFlymeGesture() {
-  const now = Date.now();
-  if (now - lastTriggerAt < 450) return;
-  lastTriggerAt = now;
-  haptic(1);
-  if (strPref("triggerAction", "弹出应用面板") === "当前应用变小窗") {
-    windowCurrentApp();
-  } else {
-    openPanel();
-  }
+function fingerInInterface(g) {
+  const s = cls("UIScreen").mainScreen();
+  const v = g.view();
+  const o = orientation();
+  const fixedPt = v.convertPoint_toCoordinateSpace_(g.locationInView_(v), s.fixedCoordinateSpace());
+  return fixedPointToInterface(fixedPt, o);
 }
 
 function setupCornerGesture() {
@@ -983,7 +1193,7 @@ function setupCornerGesture() {
   if (!GestureCls) {
     GestureCls = newClass("FWCornerGestureDelegate", "NSObject", {
       "gestureRecognizerShouldBegin:": ["B24@0:8@16", (self, orig, g) => {
-        if (!active || panelOpen) return false;
+        if (!active || fanOpen || gridOpen) return false;
         return safe("shouldBegin", () => {
           const s = cls("UIScreen").mainScreen();
           const v = g.view();
@@ -993,8 +1203,8 @@ function setupCornerGesture() {
           const fixedPt = v.convertPoint_toCoordinateSpace_(g.locationInView_(v), s.fixedCoordinateSpace());
           const [x, y] = fixedPointToInterface(fixedPt, o);
 
-          const hotW = numPref("hotzone", 72);
-          const hotH = Math.max(96, hotW + 28);
+          const hotW = numPref("hotzone", 76);
+          const hotH = Math.max(98, hotW + 26);
           const corner = strPref("corner", "右下角");
           const allowRight = corner === "右下角" || corner === "左右下角";
           const allowLeft = corner === "左下角" || corner === "左右下角";
@@ -1003,25 +1213,53 @@ function setupCornerGesture() {
           const inLeft = allowLeft && x <= hotW && y >= H - hotH;
           if (!inRight && !inLeft) return false;
 
-          const vel = fixedVecToInterface(g.velocityInView_(v), o);
-          const [vx, vy] = vel;
+          const [vx, vy] = fixedVecToInterface(g.velocityInView_(v), o);
           const ax = Math.abs(vx), ay = Math.abs(vy);
-          // Require clear diagonal inward-upward motion; reject pure vertical scroll or horizontal switcher swipe
-          if (vy >= -65) return false;
+          if (vy >= -60) return false;
           if (ax < ay * 0.25 || ay < ax * 0.25) return false;
-          if (inRight && vx < -65) return true;
-          if (inLeft && vx > 65) return true;
+          if (inRight && vx < -60) { dragSide = 1; return true; }
+          if (inLeft && vx > 60) { dragSide = 0; return true; }
           return false;
         }) === true;
       }],
       "fw_cornerPan:": ["v24@0:8@16", (self, orig, g) => {
-        if (Number(g.state()) === 1) triggerFlymeGesture();
+        const st = Number(g.state());
+        if (st === 1) {
+          haptic(1);
+          openFan(dragSide);
+        } else if (st === 2 && fanOpen) {
+          safe("fanMove", () => {
+            const [fx, fy] = fingerInInterface(g);
+            const hit = hitTestFan(fx, fy);
+            highlightFanSlot(hit);
+          });
+        } else if ((st === 3 || st === 4) && fanOpen) {
+          safe("fanEnd", () => {
+            const [fx, fy] = fingerInInterface(g);
+            const hit = hitTestFan(fx, fy);
+            if (hit >= 0) {
+              // Released right on an icon -> launch immediately (Flyme one-stroke!)
+              activateFanSlot(fanItems[hit].idx);
+            } else {
+              const distFromCorner = Math.hypot(fx - fanAnchor[0], fy - fanAnchor[1]);
+              if (distFromCorner < 62) {
+                // Slid back into the corner -> cancel
+                closeFan();
+              } else {
+                // Short swipe released in open space -> keep fan pinned for direct tap (Mode A!)
+                highlightFanSlot(-1);
+                updateFanPill("轻点图标打开小窗", true);
+              }
+            }
+          });
+        }
       }],
       "fw_hintTap:": ["v24@0:8@16", () => {
-        if (active) { haptic(0); openPanel(); }
-      }],
-      "fw_hintSwipe:": ["v24@0:8@16", () => {
-        if (active) triggerFlymeGesture();
+        if (!active) return;
+        haptic(0);
+        const side = strPref("corner", "右下角") === "左下角" ? 0 : 1;
+        openFan(side);
+        updateFanPill("轻点图标打开小窗", true);
       }]
     });
     gestureDelegate = GestureCls.alloc().init();
@@ -1039,7 +1277,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族右下角斜划手势已启用");
+      log("魅族扇形斜划手势已启用 (v1.1.0)");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
@@ -1059,16 +1297,16 @@ function updateEdgeHint() {
     const o = orientation();
     const [W, H] = screenSize();
     const isLeft = strPref("corner", "右下角") === "左下角";
-    const hw = 14, hh = 56;
+    const hw = 14, hh = 52;
     const x = isLeft ? 0 : W - hw;
-    const y = Math.round(H - 135);
+    const y = Math.round(H - 125);
     if (!hintWin) {
       hintWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
       hintWin.setWindowLevel_(1099);
       hintWin.setTag_(TAG + 3);
       hintWin.setBackgroundColor_(color("clearColor"));
 
-      const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 10, 3.5, hh - 20]);
+      const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 9, 3.5, hh - 18]);
       bar.setTag_(7788);
       bar.setBackgroundColor_(rgba(1, 1, 1, 0.42));
       bar.layer().setCornerRadius_(1.75);
@@ -1076,17 +1314,10 @@ function updateEdgeHint() {
       bar.layer().setBorderColor_(rgba(0, 0, 0, 0.2).CGColor());
       hintWin.addSubview_(bar);
 
-      const tap = cls("UITapGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintTap:");
-      hintWin.addGestureRecognizer_(tap);
-      const swL = cls("UISwipeGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintSwipe:");
-      swL.setDirection_(2); // left
-      hintWin.addGestureRecognizer_(swL);
-      const swR = cls("UISwipeGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintSwipe:");
-      swR.setDirection_(1); // right
-      hintWin.addGestureRecognizer_(swR);
+      hintWin.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintTap:"));
     }
     const pill = hintWin.viewWithTag_(7788);
-    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 10, 3.5, hh - 20]);
+    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 9, 3.5, hh - 18]);
     hintWin.setFrame_(toFixedRect([x, y, hw, hh], o));
     hintWin.setHidden_(false);
   });
@@ -1099,12 +1330,8 @@ function applyAll() {
   ensureMWHooks();
 }
 
-after(1.5, () => {
-  if (!active) return;
-  applyAll();
-});
+after(1.5, () => { if (active) applyAll(); });
 
-// Retry attaching MilkyWay hooks a few times in case MilkyWay starts after FlymeWindow
 let mwRetries = 0;
 const stopMWRetry = every(4, () => {
   if (!active) return;
@@ -1120,7 +1347,8 @@ onPrefs(() => {
 onSwitch(on => {
   active = !!on;
   if (!active) {
-    closePanel();
+    closeFan();
+    closeGrid();
     for (const g of sysGestures) safe("disG", () => g.setEnabled_(false));
     if (hintWin) safe("hideHint", () => hintWin.setHidden_(true));
     for (const bid of [...bubbles.keys()]) restoreBubble(bid, true);
