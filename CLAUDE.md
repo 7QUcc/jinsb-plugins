@@ -22,6 +22,13 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-01 魅族自由小窗 v1.3.3 修复置顶模糊匹配误顶 QQ邮箱/微信输入法 + 4+1 扇形
+- **原因**：旧版置顶使用 `includes` 模糊匹配且不限制一对一占位，导致 `微信` 匹配到「微信输入法/微信读书」，`QQ` 匹配到「QQ邮箱/QQ音乐」并全部顶到最前。
+- **修复**：
+  - 改为严格**一对一精准占位**（优先完全同名 → 内置官方包名别名表 → 精确包名 → 最短前缀回退），每个词最多只绑定 1 个正牌本体 App；
+  - 默认置顶按小晨要求改为 `微信,QQ,抖音,哔哩哔哩`；
+  - 当置顶 ≤4 个时自动启用清爽的 **4+1 扇形**（外圈 4 个正牌常用 + 内圈居中 1 个「更多」），填满 5 个及以上时自动切回 5+1。
+
 ### 2027-01-01 魅族自由小窗 v1.3.2 彻底攻克横屏游戏划不出的 4 个根因
 - **根因定位**：
   1. iOS 27 的前台应用句柄存放在私有 ivar `_externalForegroundApplicationSceneHandles`（需通过 KVC `valueForKey_` 读取），且 v1.3.1 误删了 `UIDevice.beginGeneratingDeviceOrientationNotifications()` 导致 `UIDevice.orientation` 恒为 0；

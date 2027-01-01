@@ -1,4 +1,4 @@
-// FlymeWindow v1.3.2 (魅族自由小窗 - 横屏全适配丝滑版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.3.3 (魅族自由小窗 - 精准置顶与横屏适配版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Performance & Feel Overhaul:
 //  1. Lower, tighter bottom-corner ergonomics: edge hint bar defaults near true bottom-right (configurable slider),
 //     and the Fan Dock sits lower & snugger to the corner for effortless one-thumb reach.
@@ -452,15 +452,42 @@ function getRunningBundleIDs() {
   return running;
 }
 
+// Canonical exact bundle IDs for common Chinese apps so "微信" NEVER grabs "微信输入法" and "QQ" NEVER grabs "QQ邮箱"!
+const EXACT_APP_ALIASES = {
+  "微信": ["com.tencent.xin"],
+  "wechat": ["com.tencent.xin"],
+  "qq": ["com.tencent.mqq"],
+  "抖音": ["com.ss.iphone.ugc.Aweme"],
+  "哔哩哔哩": ["tv.danmaku.bilianime"],
+  "b站": ["tv.danmaku.bilianime"],
+  "bilibili": ["tv.danmaku.bilianime"],
+  "小红书": ["com.xingin.discover"],
+  "支付宝": ["com.alipay.iphoneclient"],
+  "淘宝": ["com.taobao.taobao4iphone"],
+  "京东": ["com.360buy.jdmobile"],
+  "美团": ["com.meituan.imeituan"],
+  "高德地图": ["com.autonavi.amap"],
+  "网易云音乐": ["com.netease.cloudmusic"],
+  "微博": ["com.sina.weibo"],
+  "知乎": ["com.zhihu.ios"],
+  "safari": ["com.apple.mobilesafari"],
+  "设置": ["com.apple.Preferences"],
+  "备忘录": ["com.apple.mobilenotes"],
+  "计算器": ["com.apple.calculator"],
+  "相册": ["com.apple.mobileslideshow"],
+  "照片": ["com.apple.mobileslideshow"]
+};
+
+let pinnedCount = 4;
+
 function refreshAppList(force) {
   const now = Date.now();
-  // Reuse cached list for 5 minutes so opening the Fan Dock is 0ms instant!
   if (!force && appEntries.length > 0 && now - appListBuiltAt < 300000) {
     return appEntries;
   }
 
   const running = getRunningBundleIDs();
-  const pinnedRaw = strPref("pinnedApps", "微信,QQ,抖音,哔哩哔哩,小红书")
+  const pinnedRaw = strPref("pinnedApps", "微信,QQ,抖音,哔哩哔哩")
     .split(/[,，\n]+/)
     .map(s => s.trim().toLowerCase())
     .filter(Boolean);
@@ -480,17 +507,46 @@ function refreshAppList(force) {
       if (bid.toLowerCase().includes("jinsb")) continue;
       seen.add(bid);
       const name = String(p.localizedName() || bid);
-      const lowerName = name.toLowerCase(), lowerBid = bid.toLowerCase();
-      let pinIndex = -1;
-      for (let i = 0; i < pinnedRaw.length; i++) {
-        if (lowerName.includes(pinnedRaw[i]) || lowerBid.includes(pinnedRaw[i])) {
-          pinIndex = i;
-          break;
-        }
-      }
-      list.push({ bid, name, running: running.has(bid), pinIndex, isUser });
+      list.push({ bid, name, lowerName: name.trim().toLowerCase(), lowerBid: bid.toLowerCase(), running: running.has(bid), pinIndex: -1, isUser });
     }
   });
+
+  // Strict 1-to-1 matching: each pinned keyword claims AT MOST ONE best matching app!
+  // Priority: 1) Exact display name -> 2) Official canonical bundle ID -> 3) Exact bundle ID -> 4) Shortest prefix/substring match
+  const claimed = new Set();
+  let matchedPins = 0;
+  for (let i = 0; i < pinnedRaw.length; i++) {
+    const kw = pinnedRaw[i];
+    const aliases = (EXACT_APP_ALIASES[kw] || []).map(x => x.toLowerCase());
+    let best = null, bestScore = 99999;
+
+    for (const item of list) {
+      if (claimed.has(item.bid)) continue;
+      let score = 99999;
+      if (item.lowerName === kw) {
+        score = 0; // Exact name match ("微信" === "微信", "qq" === "qq")
+      } else if (aliases.includes(item.lowerBid)) {
+        score = 1; // Official canonical bundle ID match
+      } else if (item.lowerBid === kw) {
+        score = 2; // User typed exact bundle ID
+      } else if (item.lowerName.startsWith(kw)) {
+        score = 100 + item.lowerName.length; // Prefix fallback: prefer shortest name
+      } else if (item.lowerName.includes(kw)) {
+        score = 500 + item.lowerName.length; // Substring fallback: prefer shortest name
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+
+    if (best) {
+      best.pinIndex = i;
+      claimed.add(best.bid);
+      matchedPins++;
+    }
+  }
+  pinnedCount = matchedPins;
 
   list.sort((a, b) => {
     if (a.pinIndex >= 0 && b.pinIndex >= 0) return a.pinIndex - b.pinIndex;
@@ -503,7 +559,6 @@ function refreshAppList(force) {
 
   appEntries = list;
   appListBuiltAt = now;
-  // Pre-warm icons for the top 5 Fan Dock favorites
   for (let i = 0; i < Math.min(5, list.length); i++) getAppIcon(list[i].bid);
   return list;
 }
@@ -1361,7 +1416,9 @@ function ensureMWHooks() {
 // Lower, Snugger, Zero-Lag Flyme Fan Dock (双圈扇形小窗菜单)
 // ============================================================
 // Anchored lower into the true bottom-right corner with tighter 1-thumb arc radii!
-const FAN_SLOTS_RIGHT = [
+// 4+1 layout when user pins <= 4 apps (outer 4 favorites + centered inner "More"),
+// or 5+1 layout when user pins 5+ apps (outer 4 + inner 5th + "More").
+const FAN_SLOTS_5_RIGHT = [
   { r: 168, deg: -106 },
   { r: 168, deg: -127 },
   { r: 168, deg: -148 },
@@ -1369,6 +1426,14 @@ const FAN_SLOTS_RIGHT = [
   { r: 100, deg: -120 },
   { r: 100, deg: -154 } // slot 5 = "More"
 ];
+const FAN_SLOTS_4_RIGHT = [
+  { r: 168, deg: -106 },
+  { r: 168, deg: -127 },
+  { r: 168, deg: -148 },
+  { r: 168, deg: -169 },
+  { r: 96, deg: -137.5 } // slot 4 = centered "More"
+];
+let activeFanSpecs = FAN_SLOTS_4_RIGHT;
 const FAN_ICON_SIZE = 52;
 const FAN_BG_RADIUS = 210;
 
@@ -1382,7 +1447,7 @@ function fanScale(o) {
 }
 
 function fanSlotCenter(slotIdx, anchor, side, o) {
-  const spec = FAN_SLOTS_RIGHT[slotIdx];
+  const spec = activeFanSpecs[slotIdx];
   const r = Math.round(spec.r * fanScale(o));
   const deg = side === 1 ? spec.deg : (-180 - spec.deg);
   const rad = deg * Math.PI / 180;
@@ -1569,11 +1634,17 @@ function openFan(side, knownOrient) {
     fanPillLbl.setFrame_([10, 0, pillW - 20, pillH]);
     updateFanPill("滑向图标松手即开", true);
 
-    const top5 = appEntries.slice(0, 5);
-    for (let i = 0; i < 6; i++) {
-      const isMore = i === 5 || !top5[i];
-      const entry = isMore ? null : top5[i];
-      if (isMore && i < 5) continue;
+    // Use clean 4+1 layout when user pinned 1..4 apps; use 5+1 layout when 5+ apps are pinned
+    const useFive = pinnedCount >= 5;
+    activeFanSpecs = useFive ? FAN_SLOTS_5_RIGHT : FAN_SLOTS_4_RIGHT;
+    const favSlots = useFive ? 5 : 4;
+    const moreSlot = favSlots;
+    const topFavs = appEntries.slice(0, favSlots);
+
+    for (let i = 0; i <= moreSlot; i++) {
+      const isMore = i === moreSlot;
+      const entry = isMore ? null : topFavs[i];
+      if (!isMore && !entry) continue;
       const targetCenter = fanSlotCenter(i, fanAnchor, fanSide, o);
       const btn = buildFanItemButton(i, entry, isMore, targetCenter);
       fanItems.push({ idx: i, isMore, entry, center: targetCenter, btn });
@@ -1638,7 +1709,7 @@ function hitTestFan(ix, iy) {
     for (let i = 0; i < fanItems.length; i++) {
       const slotIdx = fanItems[i].idx;
       if (slotIdx >= 4) continue;
-      const specDeg = fanSide === 1 ? FAN_SLOTS_RIGHT[slotIdx].deg : (-180 - FAN_SLOTS_RIGHT[slotIdx].deg);
+      const specDeg = fanSide === 1 ? activeFanSpecs[slotIdx].deg : (-180 - activeFanSpecs[slotIdx].deg);
       let diff = Math.abs(deg - specDeg);
       if (diff > 180) diff = 360 - diff;
       if (diff < bestAngDiff) { bestAngDiff = diff; best = i; }
@@ -2013,7 +2084,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.3.2 横屏全适配版已就绪");
+      log("魅族自由小窗 v1.3.3 精准置顶版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
