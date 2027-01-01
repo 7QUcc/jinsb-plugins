@@ -1,4 +1,4 @@
-// FlymeWindow v1.3.4 (魅族自由小窗 - 横屏游戏全穿透版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.4.0 (魅族自由小窗 - 全边框自由缩放版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Performance & Feel Overhaul:
 //  1. Lower, tighter bottom-corner ergonomics: edge hint bar defaults near true bottom-right (configurable slider),
 //     and the Fan Dock sits lower & snugger to the corner for effortless one-thumb reach.
@@ -11,6 +11,9 @@ const TAG = 0x4657494E;
 const DRESS_TAG = 884210;
 const BL_RESIZE_TAG = 884211;
 const BR_RESIZE_TAG = 884212;
+const L_RESIZE_TAG = 884213;
+const R_RESIZE_TAG = 884214;
+const B_RESIZE_TAG = 884215;
 const FULLSCREEN_THRESHOLD = 0.86;
 
 let active = true;
@@ -791,7 +794,7 @@ function makeTopIconButton(frame, symNames, tintCol, bgCol, target, action) {
 
 function makeCornerHandle(wBounds, isRight, target) {
   const W = Number(wBounds[2]) || 240, H = Number(wBounds[3]) || 420;
-  const hs = 36;
+  const hs = 38;
   const x = isRight ? (W - hs) : 0;
   const y = H - hs;
   const h = cls("UIView").alloc().initWithFrame_([x, y, hs, hs]);
@@ -825,13 +828,68 @@ function makeCornerHandle(wBounds, isRight, target) {
   return h;
 }
 
-function setCornerGlow(mw, glowing) {
+// Full U-shape edge resize strips: left edge, right edge, and bottom edge (all drag smoothly at 120Hz!)
+function makeEdgeHandles(wBounds, titleH, target) {
+  const W = Number(wBounds[2]) || 240, H = Number(wBounds[3]) || 420;
+  const corner = 38;
+  const sideW = 14;  // generous touch strip along outer left/right border without blocking inner app buttons
+  const botH = 16;   // generous touch strip along entire bottom border
+  const sideH = Math.max(40, H - titleH - corner);
+  const midW = Math.max(40, W - corner * 2);
+
+  // Left border strip (anchored to left edge, stretches vertically)
+  const leftEdge = cls("UIView").alloc().initWithFrame_([0, titleH, sideW, sideH]);
+  leftEdge.setTag_(L_RESIZE_TAG);
+  leftEdge.setBackgroundColor_(color("clearColor"));
+  leftEdge.setAutoresizingMask_(4 | 16); // FlexibleRightMargin | FlexibleHeight
+  const lPan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(target, "fw_resizeL:");
+  lPan.setMaximumNumberOfTouches_(1);
+  leftEdge.addGestureRecognizer_(lPan);
+
+  // Right border strip (anchored to right edge, stretches vertically)
+  const rightEdge = cls("UIView").alloc().initWithFrame_([W - sideW, titleH, sideW, sideH]);
+  rightEdge.setTag_(R_RESIZE_TAG);
+  rightEdge.setBackgroundColor_(color("clearColor"));
+  rightEdge.setAutoresizingMask_(1 | 16); // FlexibleLeftMargin | FlexibleHeight
+  const rPan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(target, "fw_resizeR:");
+  rPan.setMaximumNumberOfTouches_(1);
+  rightEdge.addGestureRecognizer_(rPan);
+
+  // Bottom border strip (anchored to bottom edge, stretches horizontally, with subtle centered Flyme bottom bar)
+  const botEdge = cls("UIView").alloc().initWithFrame_([corner, H - botH, midW, botH]);
+  botEdge.setTag_(B_RESIZE_TAG);
+  botEdge.setBackgroundColor_(color("clearColor"));
+  botEdge.setAutoresizingMask_(2 | 8); // FlexibleWidth | FlexibleTopMargin
+
+  const pillW = Math.min(44, Math.max(24, Math.round(midW * 0.35)));
+  const bBar = cls("UIView").alloc().initWithFrame_([Math.round((midW - pillW) / 2), botH - 6.5, pillW, 3.5]);
+  bBar.setTag_(903);
+  bBar.setBackgroundColor_(rgba(1, 1, 1, 0.48));
+  bBar.layer().setCornerRadius_(1.75);
+  bBar.layer().setBorderWidth_(0.4);
+  bBar.layer().setBorderColor_(rgba(0, 0, 0, 0.20).CGColor());
+  bBar.setAutoresizingMask_(1 | 4); // stays centered horizontally
+  bBar.setUserInteractionEnabled_(false);
+  botEdge.addSubview_(bBar);
+
+  const bPan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(target, "fw_resizeB:");
+  bPan.setMaximumNumberOfTouches_(1);
+  botEdge.addGestureRecognizer_(bPan);
+
+  return [leftEdge, rightEdge, botEdge];
+}
+
+function setBorderHighlight(mw, mode) {
+  // mode: 0 = normal, 1 = actively resizing (soft glow), 2 = ready for fullscreen (bright blue glow)
   safe("glow", () => {
     const l = mw.layer();
     if (!l) return;
-    if (glowing) {
-      l.setBorderWidth_(2.4);
-      l.setBorderColor_(rgba(0.22, 0.60, 1.0, 0.98).CGColor());
+    if (mode === 2) {
+      l.setBorderWidth_(2.5);
+      l.setBorderColor_(rgba(0.20, 0.58, 1.0, 0.98).CGColor());
+    } else if (mode === 1) {
+      l.setBorderWidth_(1.8);
+      l.setBorderColor_(rgba(0.35, 0.70, 1.0, 0.72).CGColor());
     } else {
       l.setBorderWidth_(1.0);
       l.setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
@@ -880,8 +938,9 @@ function handleLocalTopBarPan(g) {
   }
 }
 
-// 120Hz Pure GPU-Transform Corner Resize (ZERO cross-process layoutSubviews & ZERO disk I/O while dragging!)
-function handleCornerResize(g, isRight) {
+// 120Hz Pure GPU-Transform Full-Border Resize:
+// edgeMode: "L" (left border), "R" (right border), "B" (bottom border), "BL" (bottom-left), "BR" (bottom-right)
+function handleBorderResize(g, edgeMode) {
   const handle = g.view();
   const mw = ownerMWWindow(handle);
   if (!mw) return;
@@ -902,7 +961,7 @@ function handleCornerResize(g, isRight) {
     const aspect = (curH / curW > 0.45 && curH / curW < 2.6) ? (curH / curW) : (Math.max(W, H) / Math.min(W, H));
     const sf = [Number(f[0]), Number(f[1]), Number(f[2]), Number(f[3])];
     resizeState = {
-      mw, parent, isRight, orient: o, W, H, ins,
+      mw, parent, edgeMode, orient: o, W, H, ins,
       startPt: [Number(pt[0]), Number(pt[1])],
       startF: sf,
       lastF: sf.slice(),
@@ -910,17 +969,30 @@ function handleCornerResize(g, isRight) {
     };
     parent.bringSubviewToFront_(mw);
     haptic(0);
-    const b1 = handle.viewWithTag_(901), b2 = handle.viewWithTag_(902);
-    if (b1) b1.setBackgroundColor_(color("systemBlueColor"));
-    if (b2) b2.setBackgroundColor_(color("systemBlueColor"));
+    setBorderHighlight(mw, 1);
+    for (const tid of [901, 902, 903]) {
+      const ind = handle.viewWithTag_(tid);
+      if (ind) ind.setBackgroundColor_(color("systemBlueColor"));
+    }
   } else if (st === 2 && resizeState && resizeState.mw.isEqual_(mw)) {
     const rs = resizeState;
     const pt = g.locationInView_(rs.parent);
     const dx = Number(pt[0]) - rs.startPt[0];
     const dy = Number(pt[1]) - rs.startPt[1];
-    const hDelta = isRight ? dx : -dx;
-    const vDelta = dy / rs.aspect;
-    const deltaW = Math.abs(hDelta) >= Math.abs(vDelta) ? hDelta : vDelta;
+
+    let deltaW = 0;
+    if (edgeMode === "R") {
+      deltaW = dx;
+    } else if (edgeMode === "L") {
+      deltaW = -dx;
+    } else if (edgeMode === "B") {
+      deltaW = dy / rs.aspect;
+    } else {
+      // Corner drag ("BL" or "BR"): 1:1 follow whichever axis moved further
+      const hDelta = edgeMode === "BR" ? dx : -dx;
+      const vDelta = dy / rs.aspect;
+      deltaW = Math.abs(hDelta) >= Math.abs(vDelta) ? hDelta : vDelta;
+    }
 
     const shortEdge = Math.min(rs.W, rs.H);
     const minW = Math.round(shortEdge * (rs.orient >= 3 ? 0.36 : 0.48));
@@ -934,7 +1006,17 @@ function handleCornerResize(g, isRight) {
       newW = Math.max(minW, Math.round((newH - rs.titleH) / rs.aspect));
     }
 
-    let newX = isRight ? rs.startF[0] : (rs.startF[0] + rs.startF[2] - newW);
+    let newX;
+    if (edgeMode === "L" || edgeMode === "BL") {
+      // Anchor right edge
+      newX = rs.startF[0] + rs.startF[2] - newW;
+    } else if (edgeMode === "B") {
+      // Anchor top-center symmetrically
+      newX = Math.round(rs.startF[0] + (rs.startF[2] - newW) / 2);
+    } else {
+      // Anchor left edge ("R" / "BR")
+      newX = rs.startF[0];
+    }
     let newY = rs.startF[1];
     if (newX < 4) newX = 4;
     if (newX + newW > rs.W - 4) newX = Math.max(4, rs.W - newW - 4);
@@ -942,7 +1024,7 @@ function handleCornerResize(g, isRight) {
 
     rs.lastF = [newX, newY, newW, newH];
 
-    // Pure GPU affine transform preview -> zero cross-process RPC, zero disk reads, butter-smooth 120Hz!
+    // Pure GPU affine transform preview -> zero cross-process RPC, zero disk reads, 120Hz smooth!
     const sx = newW / rs.startF[2];
     const sy = newH / rs.startF[3];
     const oldCx = rs.startF[0] + rs.startF[2] / 2;
@@ -954,18 +1036,18 @@ function handleCornerResize(g, isRight) {
     const shouldFull = boolPref("dragToFullscreen", true) && (newW >= rs.W * FULLSCREEN_THRESHOLD || newH >= maxH - 12);
     if (shouldFull !== rs.hitFull) {
       rs.hitFull = shouldFull;
-      setCornerGlow(mw, shouldFull);
+      setBorderHighlight(mw, shouldFull ? 2 : 1);
       if (shouldFull) haptic(1);
     }
   } else if ((st === 3 || st === 4) && resizeState && resizeState.mw.isEqual_(mw)) {
     const rs = resizeState;
     resizeState = null;
-    const b1 = handle.viewWithTag_(901), b2 = handle.viewWithTag_(902);
-    if (b1) b1.setBackgroundColor_(rgba(1, 1, 1, 0.52));
-    if (b2) b2.setBackgroundColor_(rgba(1, 1, 1, 0.52));
-    setCornerGlow(mw, false);
+    for (const tid of [901, 902, 903]) {
+      const ind = handle.viewWithTag_(tid);
+      if (ind) ind.setBackgroundColor_(rgba(1, 1, 1, 0.50));
+    }
+    setBorderHighlight(mw, 0);
 
-    // Commit exact frame ONCE on release!
     mw.setTransform_([1, 0, 0, 1, 0, 0]);
     mw.setFrame_(rs.lastF);
     mw.layoutSubviews();
@@ -1025,8 +1107,11 @@ function ensureWinCtrl() {
       const mw = ownerMWWindow(g.view());
       if (mw && mw.superview()) mw.superview().bringSubviewToFront_(mw);
     }],
-    "fw_resizeBL:": ["v24@0:8@16", (self, orig, g) => handleCornerResize(g, false)],
-    "fw_resizeBR:": ["v24@0:8@16", (self, orig, g) => handleCornerResize(g, true)]
+    "fw_resizeL:": ["v24@0:8@16", (self, orig, g) => handleBorderResize(g, "L")],
+    "fw_resizeR:": ["v24@0:8@16", (self, orig, g) => handleBorderResize(g, "R")],
+    "fw_resizeB:": ["v24@0:8@16", (self, orig, g) => handleBorderResize(g, "B")],
+    "fw_resizeBL:": ["v24@0:8@16", (self, orig, g) => handleBorderResize(g, "BL")],
+    "fw_resizeBR:": ["v24@0:8@16", (self, orig, g) => handleBorderResize(g, "BR")]
   });
   winCtrl = WinCtrlCls.alloc().init();
 }
@@ -1143,6 +1228,10 @@ function dressMWWindow(w, animateEntrance) {
 
     if (!w.viewWithTag_(BR_RESIZE_TAG)) {
       const wb = w.bounds();
+      const bhNow = bar ? (Number(bar.bounds()[3]) || 24) : 24;
+      for (const edgeView of makeEdgeHandles(wb, bhNow, winCtrl)) {
+        w.addSubview_(edgeView);
+      }
       w.addSubview_(makeCornerHandle(wb, false, winCtrl));
       w.addSubview_(makeCornerHandle(wb, true, winCtrl));
     }
@@ -2109,7 +2198,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.3.4 横屏全穿透版已就绪");
+      log("魅族自由小窗 v1.4.0 全边框自由缩放版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));

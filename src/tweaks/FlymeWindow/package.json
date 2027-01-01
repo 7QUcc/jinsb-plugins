@@ -1,10 +1,10 @@
 {
   "id": "com.xiaochen.flymewindow",
   "name": "魅族自由小窗",
-  "version": "1.3.4",
+  "version": "1.4.0",
   "author": "xiaochen",
   "section": "Multitasking",
-  "description": "极速丝滑版：更贴合右下角的魅族扇形菜单 + 本地 120Hz 小窗拖移与纯 GPU 底角缩放 + 零模糊卡顿 + 应用列表预缓存。",
+  "description": "极速丝滑版：正宗魅族 4+1 扇形菜单 + 横屏游戏全穿透 + 左/右/底全边框 120Hz 自由缩放拉大全屏 + 锁屏自动清理闲置小窗。",
   "prefs": [
     {
       "key": "pinnedApps",
@@ -58,7 +58,7 @@
     },
     {
       "key": "dragToFullscreen",
-      "title": "拽底角拉大超 86% 屏宽时松手自动变真全屏",
+      "title": "拖边框拉大超 86% 屏宽时松手自动变真全屏",
       "kind": "switch",
       "default": true
     },
@@ -91,7 +91,7 @@
     },
     {
       "kind": "note",
-      "title": "极速优化：顶栏拖移与底角缩放均在桌面本地 120Hz 运行，已取消拖动层高耗能实时模糊并预缓存应用列表，大幅降低卡顿与耗电。需配合开启 jinsb 自带的 MilkyWay。"
+      "title": "使用说明：从右下角（或横屏小细条）往里划展开扇形；小窗左边框、右边框、底边框及左右底角全都可以直接拖拽调大小，拉大松手自动变真全屏。需配合开启 jinsb 自带的 MilkyWay。"
     }
   ]
 }
