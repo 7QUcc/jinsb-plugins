@@ -5,12 +5,12 @@
   {
    "id": "com.xiaochen.classicanims",
    "name": "经典 iOS 18 动画",
-   "version": "1.0.1",
+   "version": "1.1.0",
    "author": "xiaochen",
-   "description": "告别 iOS 26/27 傻快生硬的动画：一键找回 iOS 16-18 优雅舒缓的打开 App 动画、经典壁纸缩放与桌面景深退缩，顺带还原多任务卡片与文件夹丝滑阻尼（零后台耗电，调完实时生效）。",
+   "description": "精调优化版：还原 iOS 16-18 优雅轻快的打开 App 动画、经典壁纸缩放与桌面景深，按上下排图标差异精调回弹弧线与多任务/文件夹手感（零后台耗电，调完实时生效）。",
    "section": "SpringBoard",
-   "file": "packages/com.xiaochen.classicanims-1.0.1.json",
-   "sha256": "34c3d7e3a5d593e85c5d4f86caa7b1a4f80aadc6dacf7ada61de392c181b2a5e",
+   "file": "packages/com.xiaochen.classicanims-1.1.0.json",
+   "sha256": "1792e19d3177ad58ff55bc4c5926cfd4c012f36fda7d6e26805c327230c57d6c",
    "icon": "icons/com.xiaochen.classicanims.png"
   },
   {
