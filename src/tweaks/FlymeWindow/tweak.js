@@ -1,16 +1,11 @@
-// FlymeWindow v1.2.2 (魅族自由小窗 - 零空转低功耗版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
-// Highlights:
-//  1. Authentic Flyme 1/4-circle frosted Fan Dock (press-slide-release OR short-swipe-tap) + 4-column App Grid.
-//  2. Complete modern visual makeover of MilkyWay windows:
-//       - 22pt continuous corners + frosted glass top bar (auto Dark/Light) + centered pill drag handle.
-//       - Hides confusing legacy 3 bare dots & awkward top-right resize dot.
-//       - Top-right 3 crystal-clear SF Symbol buttons: Dock-to-Bubble, Fullscreen, Close.
-//       - Top-left subtle mini app icon for instant identity.
-//  3. Natural Android/Flyme corner resize handles at bottom-left & bottom-right corners:
-//       - Drag inward/outward for smooth aspect-locked resizing.
-//       - Pull past 88% screen width -> haptic + blue glow border -> release for seamless true fullscreen!
-//  4. Full 120Hz CoreAnimation spring physics (CASpringAnimation) for open, close, bubble dock/restore,
-//     out-of-bounds bounce-back, fan dock fan-out, icon hover bounce, and grid drawer slide.
+// FlymeWindow v1.3.0 (魅族自由小窗 - 极速丝滑版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// Performance & Feel Overhaul:
+//  1. Lower, tighter bottom-corner ergonomics: edge hint bar defaults near true bottom-right (configurable slider),
+//     and the Fan Dock sits lower & snugger to the corner for effortless one-thumb reach.
+//  2. ZERO real-time backdrop blur on moving/overlay surfaces (title bar, edge bubbles, fan disc) -> eliminates GPU stalls in games.
+//  3. Native SpringBoard-local 120Hz window dragging on our custom top bar (bypasses MilkyWay cross-process pan RPC).
+//  4. Pure GPU transform live-preview for bottom-left & bottom-right corner resizing (0 cross-process layoutSubviews / 0 disk reads while dragging; commits final frame once on release!).
+//  5. Cached app list & pre-warmed top-5 icons (0ms fan open latency) + cached orientation during drag (0 FBScene scans at 120Hz).
 
 const TAG = 0x4657494E;
 const DRESS_TAG = 884210;
@@ -46,97 +41,9 @@ function sceneNow() {
   } catch (e) { return null; }
 }
 
+let cachedUpright = null;
 let lastTrackedOrient = 1;
 
-function toList(col) {
-  if (!col) return [];
-  if (Array.isArray(col)) return col;
-  try {
-    if (col.respondsToSelector_ && col.respondsToSelector_("allObjects")) {
-      return col.allObjects() || [];
-    }
-  } catch (e) {}
-  return [];
-}
-
-function frontmostSceneOrientation() {
-  return safe("sceneOrient", () => {
-    const front = app()._accessibilityFrontMostApplication();
-    if (!front) return 0; // Home Screen -> portrait on bar iPhones
-    const bid = String(front.bundleIdentifier() || "");
-    if (!bid) return 0;
-
-    // 1. Direct SpringBoard helper if present
-    try {
-      if (app().respondsToSelector_("_frontMostAppOrientation")) {
-        const fo = Number(app()._frontMostAppOrientation());
-        if (fo >= 1 && fo <= 4) return fo;
-      }
-    } catch (e) {}
-
-    // 2. Inspect live FBScene (allScenes returns NSSet on SBSceneManager -> must call allObjects!)
-    let mgr = null;
-    const wsCls = cls("SBMainWorkspace");
-    if (wsCls && wsCls.respondsToSelector_("sharedInstance")) {
-      const ws = wsCls.sharedInstance();
-      if (ws && ws.respondsToSelector_("sceneManager")) mgr = ws.sceneManager();
-    }
-    if (!mgr) {
-      const fbCls = cls("FBSceneManager");
-      if (fbCls && fbCls.respondsToSelector_("sharedInstance")) mgr = fbCls.sharedInstance();
-    }
-    if (mgr && mgr.respondsToSelector_("allScenes")) {
-      for (const sc of toList(mgr.allScenes())) {
-        const sid = sc && sc.respondsToSelector_("identifier") ? String(sc.identifier() || "") : "";
-        if (!sid || !sid.includes(bid)) continue;
-        if (sc.respondsToSelector_("clientSettings")) {
-          const cs = sc.clientSettings();
-          if (cs && cs.respondsToSelector_("interfaceOrientation")) {
-            const co = Number(cs.interfaceOrientation());
-            if (co >= 1 && co <= 4) return co;
-          }
-        }
-        if (sc.respondsToSelector_("settings")) {
-          const st = sc.settings();
-          if (st && st.respondsToSelector_("interfaceOrientation")) {
-            const so = Number(st.interfaceOrientation());
-            if (so >= 1 && so <= 4) return so;
-          }
-        }
-      }
-    }
-    return 0;
-  }) || 0;
-}
-
-function orientation() {
-  // 1. Live frontmost app FBScene orientation (accurate in landscape games even with Portrait Lock ON!)
-  const scO = frontmostSceneOrientation();
-  if (scO >= 1 && scO <= 4) return scO;
-
-  // 2. SpringBoard activeInterfaceOrientation
-  try {
-    const ao = Number(app().activeInterfaceOrientation());
-    if (ao >= 2 && ao <= 4) return ao;
-  } catch (e) {}
-
-  // 3. Fallback to UIDevice orientation when an app is open
-  try {
-    const front = app()._accessibilityFrontMostApplication();
-    if (front) {
-      const dev = cls("UIDevice").currentDevice();
-      if (dev) {
-        if (!dev.isGeneratingDeviceOrientationNotifications()) dev.beginGeneratingDeviceOrientationNotifications();
-        const d = Number(dev.orientation());
-        if (d === 3 || d === 4) return d;
-      }
-    }
-  } catch (e) {}
-
-  return 1;
-}
-
-let cachedUpright = null;
 function uprightSize() {
   if (cachedUpright) return cachedUpright;
   const s = sceneNow();
@@ -156,13 +63,168 @@ function isScreenLocked() {
   }) === true;
 }
 
-function screenSize() {
-  const [W, H] = uprightSize();
-  return orientation() >= 3 ? [H, W] : [W, H];
+function toList(col) {
+  if (!col) return [];
+  if (Array.isArray(col)) return col;
+  try {
+    if (col.respondsToSelector_ && col.respondsToSelector_("allObjects")) return col.allObjects() || [];
+  } catch (e) {}
+  return [];
 }
 
+let lastOrientSource = "";
+
+function getForegroundSceneHandles() {
+  const handles = [];
+  safe("fgHandles", () => {
+    const mgrs = [];
+    const sc = sceneNow();
+    if (sc && sc.respondsToSelector_("sceneManager")) {
+      const m = sc.sceneManager();
+      if (m) mgrs.push(m);
+    }
+    const coord = cls("SBSceneManagerCoordinator");
+    if (coord && coord.respondsToSelector_("mainDisplaySceneManager")) {
+      const m = coord.mainDisplaySceneManager();
+      if (m) mgrs.push(m);
+    }
+    const wsCls = cls("SBMainWorkspace");
+    if (wsCls && wsCls.respondsToSelector_("sharedInstance")) {
+      const ws = wsCls.sharedInstance();
+      if (ws && ws.respondsToSelector_("sceneManager")) {
+        const m = ws.sceneManager();
+        if (m) mgrs.push(m);
+      }
+    }
+    for (const m of mgrs) {
+      for (const sel of ["externalForegroundApplicationSceneHandles", "foregroundApplicationSceneHandles"]) {
+        if (m.respondsToSelector_(sel)) {
+          const list = toList(m[sel]());
+          if (list.length) {
+            for (const h of list) handles.push(h);
+            return;
+          }
+        }
+      }
+    }
+  });
+  return handles;
+}
+
+function orientationFromSceneHandle(h) {
+  if (!h) return 0;
+  try {
+    if (h.respondsToSelector_("currentInterfaceOrientation")) {
+      const o = Number(h.currentInterfaceOrientation());
+      if (o >= 1 && o <= 4) return o;
+    }
+  } catch (e) {}
+  try {
+    const sc = h.respondsToSelector_("sceneIfExists") ? h.sceneIfExists() : (h.respondsToSelector_("scene") ? h.scene() : null);
+    if (sc) {
+      if (sc.respondsToSelector_("clientSettings")) {
+        const cs = sc.clientSettings();
+        if (cs && cs.respondsToSelector_("interfaceOrientation")) {
+          const co = Number(cs.interfaceOrientation());
+          if (co >= 1 && co <= 4) return co;
+        }
+      }
+      if (sc.respondsToSelector_("settings")) {
+        const st = sc.settings();
+        if (st && st.respondsToSelector_("interfaceOrientation")) {
+          const so = Number(st.interfaceOrientation());
+          if (so >= 1 && so <= 4) return so;
+        }
+      }
+    }
+  } catch (e) {}
+  return 0;
+}
+
+function orientation() {
+  let detected = 0, src = "";
+
+  // 1. iOS 27 verified: foreground external application scene handles (works even with Portrait Lock ON!)
+  const fgHandles = getForegroundSceneHandles();
+  for (const h of fgHandles) {
+    const ho = orientationFromSceneHandle(h);
+    if (ho >= 3 && ho <= 4) { detected = ho; src = "fgSceneHandle"; break; }
+    if (!detected && ho >= 1 && ho <= 4) { detected = ho; src = "fgSceneHandle"; }
+  }
+
+  // 2. Official Apple FBSDisplayLayoutMonitor (the exact layout SpringBoard uses for Control Center / Home bar)
+  if (detected < 2) {
+    safe("layoutMon", () => {
+      const monCls = cls("FBSDisplayLayoutMonitor");
+      if (monCls && monCls.respondsToSelector_("sharedMonitorForDisplayType:")) {
+        const mon = monCls.sharedMonitorForDisplayType_(0);
+        const lay = mon && mon.respondsToSelector_("currentLayout") ? mon.currentLayout() : null;
+        if (lay && lay.respondsToSelector_("interfaceOrientation")) {
+          const lo = Number(lay.interfaceOrientation());
+          if (lo >= 2 && lo <= 4) { detected = lo; src = "displayLayout"; }
+        }
+      }
+    });
+  }
+
+  // 3. SpringBoard frontmost / active interface orientation
+  if (detected < 2) {
+    try {
+      if (app().respondsToSelector_("_frontMostAppOrientation")) {
+        const fo = Number(app()._frontMostAppOrientation());
+        if (fo >= 2 && fo <= 4) { detected = fo; src = "frontMostApp"; }
+      }
+    } catch (e) {}
+  }
+  if (detected < 2) {
+    try {
+      const ao = Number(app().activeInterfaceOrientation());
+      if (ao >= 2 && ao <= 4) { detected = ao; src = "sbActive"; }
+    } catch (e) {}
+  }
+
+  // 4. UIDevice physical orientation fallback (NOT gated on _accessibilityFrontMostApplication!)
+  // Only suppress on Home Screen when we positively know no app is open.
+  if (detected < 2) {
+    try {
+      const dev = cls("UIDevice").currentDevice();
+      if (dev) {
+        if (!dev.isGeneratingDeviceOrientationNotifications()) dev.beginGeneratingDeviceOrientationNotifications();
+        const d = Number(dev.orientation());
+        if (d === 3 || d === 4) {
+          let onHome = false;
+          try {
+            const front = app()._accessibilityFrontMostApplication();
+            if (!front && fgHandles.length === 0) onHome = true;
+          } catch (e) {}
+          if (!onHome) { detected = d; src = "uiDevice"; }
+        }
+      }
+    } catch (e) {}
+  }
+
+  const finalO = (detected >= 1 && detected <= 4) ? detected : 1;
+  if (finalO !== lastTrackedOrient || (src && src !== lastOrientSource && finalO >= 3)) {
+    lastOrientSource = src;
+    log("方向检测: " + finalO + (src ? " (" + src + ")" : " (portrait)"));
+  }
+  return finalO;
+}
+
+function screenSizeFor(o) {
+  const [W, H] = uprightSize();
+  return o >= 3 ? [H, W] : [W, H];
+}
+
+function screenSize() {
+  return screenSizeFor(orientation());
+}
+
+let cachedScale = 0;
 function screenScale() {
-  try { return Number(cls("UIScreen").mainScreen().scale()) || 3; } catch (e) { return 3; }
+  if (cachedScale) return cachedScale;
+  try { cachedScale = Number(cls("UIScreen").mainScreen().scale()) || 3; } catch (e) { cachedScale = 3; }
+  return cachedScale;
 }
 
 function toFixedRect(rect, o) {
@@ -195,7 +257,7 @@ function fixedVecToInterface(vec, o) {
 
 function safeInsets(o) {
   if (o >= 3) return { top: 18, bottom: 24, left: 54, right: 54 };
-  const [, H] = screenSize();
+  const [, H] = uprightSize();
   return H >= 812 ? { top: 60, bottom: 34, left: 8, right: 8 } : { top: 24, bottom: 12, left: 8, right: 8 };
 }
 
@@ -209,25 +271,34 @@ function orientContainer(view, W, H, o) {
   view.setTransform_([c, s, -s, c, 0, 0]);
 }
 
+function adaptiveSurface(alpha) {
+  return safe("surf", () => {
+    const c = cls("UIColor").secondarySystemBackgroundColor();
+    return c ? c.colorWithAlphaComponent_(alpha) : rgba(0.14, 0.14, 0.16, alpha);
+  }) || rgba(0.14, 0.14, 0.16, alpha);
+}
+
+// Reusable haptic generators (avoid allocating UIImpactFeedbackGenerator on every swipe/tick)
+const haptics = {};
 function haptic(style) {
+  const st = style === undefined ? 1 : style;
   safe("haptic", () => {
-    const gen = cls("UIImpactFeedbackGenerator").alloc().initWithStyle_(style === undefined ? 1 : style);
-    gen.prepare();
-    gen.impactOccurred();
+    if (!haptics[st]) haptics[st] = cls("UIImpactFeedbackGenerator").alloc().initWithStyle_(st);
+    haptics[st].impactOccurred();
   });
 }
 
-// ---------------- 120Hz CoreAnimation Spring & Timing Engine ----------------
+// ---------------- Lightweight 120Hz CoreAnimation Engine ----------------
 function springAnim(keyPath, fromVal, toVal, damping, stiffness, mass) {
   const a = cls("CASpringAnimation").animationWithKeyPath_(keyPath);
   if (fromVal !== null && fromVal !== undefined) a.setFromValue_(fromVal);
   if (toVal !== null && toVal !== undefined) a.setToValue_(toVal);
-  a.setDamping_(damping || 20);
-  a.setStiffness_(stiffness || 300);
-  a.setMass_(mass || 0.9);
+  a.setDamping_(damping || 21);
+  a.setStiffness_(stiffness || 320);
+  a.setMass_(mass || 0.85);
   a.setInitialVelocity_(2.0);
   const dur = Number(a.settlingDuration());
-  a.setDuration_(dur > 0.08 && dur < 1.5 ? dur : 0.42);
+  a.setDuration_(dur > 0.08 && dur < 1.2 ? dur : 0.36);
   return a;
 }
 
@@ -235,7 +306,7 @@ function basicAnim(keyPath, fromVal, toVal, duration) {
   const a = cls("CABasicAnimation").animationWithKeyPath_(keyPath);
   if (fromVal !== null && fromVal !== undefined) a.setFromValue_(fromVal);
   if (toVal !== null && toVal !== undefined) a.setToValue_(toVal);
-  a.setDuration_(duration || 0.22);
+  a.setDuration_(duration || 0.18);
   const tf = cls("CAMediaTimingFunction").functionWithName_("easeInEaseOut");
   if (tf) a.setTimingFunction_(tf);
   return a;
@@ -244,8 +315,7 @@ function basicAnim(keyPath, fromVal, toVal, duration) {
 function springScale(view, fromS, toS, damping, stiffness) {
   safe("springScale", () => {
     const l = view.layer();
-    if (!l) return;
-    l.addAnimation_forKey_(springAnim("transform.scale", fromS, toS, damping || 18, stiffness || 320, 0.85), "fw_scale");
+    if (l) l.addAnimation_forKey_(springAnim("transform.scale", fromS, toS, damping || 19, stiffness || 340, 0.82), "fw_scale");
   });
 }
 
@@ -253,7 +323,7 @@ function fadeLayer(view, fromA, toA, duration) {
   safe("fadeLayer", () => {
     view.setAlpha_(toA);
     const l = view.layer();
-    if (l) l.addAnimation_forKey_(basicAnim("opacity", fromA, toA, duration || 0.2), "fw_fade");
+    if (l) l.addAnimation_forKey_(basicAnim("opacity", fromA, toA, duration || 0.18), "fw_fade");
   });
 }
 
@@ -263,9 +333,7 @@ function springMoveCenter(view, fromPt, toPt, damping, stiffness) {
     const l = view.layer();
     const NV = cls("NSValue");
     if (!l || !NV) return;
-    const vFrom = NV.valueWithCGPoint_(fromPt);
-    const vTo = NV.valueWithCGPoint_(toPt);
-    l.addAnimation_forKey_(springAnim("position", vFrom, vTo, damping || 21, stiffness || 300, 0.9), "fw_pos");
+    l.addAnimation_forKey_(springAnim("position", NV.valueWithCGPoint_(fromPt), NV.valueWithCGPoint_(toPt), damping || 22, stiffness || 320, 0.85), "fw_pos");
   });
 }
 
@@ -283,20 +351,23 @@ function springMoveFrame(view, targetFrame, damping, stiffness) {
     const l = view.layer();
     const NV = cls("NSValue");
     if (l && NV) {
-      l.addAnimation_forKey_(springAnim("position", NV.valueWithCGPoint_([oldCx, oldCy]), NV.valueWithCGPoint_([newCx, newCy]), damping || 22, stiffness || 290, 0.9), "fw_pos");
+      l.addAnimation_forKey_(springAnim("position", NV.valueWithCGPoint_([oldCx, oldCy]), NV.valueWithCGPoint_([newCx, newCy]), damping || 22, stiffness || 310, 0.85), "fw_pos");
       const ratio = oldW / newW;
       if (Math.abs(ratio - 1) > 0.03 && ratio > 0.2 && ratio < 4) {
-        l.addAnimation_forKey_(springAnim("transform.scale", ratio, 1.0, damping || 22, stiffness || 290, 0.9), "fw_scale");
+        l.addAnimation_forKey_(springAnim("transform.scale", ratio, 1.0, damping || 22, stiffness || 310, 0.85), "fw_scale");
       }
     }
   });
 }
 
+const symCache = {};
 function makeSymbolImage(names, pointSize, weight) {
-  return safe("sfSymbol", () => {
+  const key = names[0] + "_" + pointSize;
+  if (key in symCache) return symCache[key];
+  const res = safe("sfSymbol", () => {
     const UIImage = cls("UIImage");
     const Cfg = cls("UIImageSymbolConfiguration");
-    const cfg = Cfg ? Cfg.configurationWithPointSize_weight_(pointSize || 11.5, weight || 6) : null;
+    const cfg = Cfg ? Cfg.configurationWithPointSize_weight_(pointSize || 11, weight || 6) : null;
     for (const n of names) {
       let img = cfg && UIImage.respondsToSelector_("systemImageNamed:withConfiguration:")
         ? UIImage.systemImageNamed_withConfiguration_(n, cfg)
@@ -305,9 +376,11 @@ function makeSymbolImage(names, pointSize, weight) {
     }
     return null;
   });
+  symCache[key] = res;
+  return res;
 }
 
-// ---------------- App Discovery & Icons ----------------
+// ---------------- Cached App Discovery & Icons (Zero Open Lag!) ----------------
 const COMMON_SYSTEM_APPS = [
   "com.apple.mobilesafari",
   "com.apple.Preferences",
@@ -325,6 +398,7 @@ const COMMON_SYSTEM_APPS = [
 const iconCache = cls("NSCache").alloc().init();
 iconCache.setCountLimit_(140);
 let appEntries = [];
+let appListBuiltAt = 0;
 
 function getAppIcon(bid) {
   if (!bid) return null;
@@ -354,7 +428,13 @@ function getRunningBundleIDs() {
   return running;
 }
 
-function refreshAppList() {
+function refreshAppList(force) {
+  const now = Date.now();
+  // Reuse cached list for 5 minutes so opening the Fan Dock is 0ms instant!
+  if (!force && appEntries.length > 0 && now - appListBuiltAt < 300000) {
+    return appEntries;
+  }
+
   const running = getRunningBundleIDs();
   const pinnedRaw = strPref("pinnedApps", "微信,QQ,抖音,哔哩哔哩,小红书")
     .split(/[,，\n]+/)
@@ -398,6 +478,9 @@ function refreshAppList() {
   });
 
   appEntries = list;
+  appListBuiltAt = now;
+  // Pre-warm icons for the top 5 Fan Dock favorites
+  for (let i = 0; i < Math.min(5, list.length); i++) getAppIcon(list[i].bid);
   return list;
 }
 
@@ -482,28 +565,25 @@ function openAppInWindow(bid) {
     return;
   }
 
-  // Catch lazily-created MWWindowView on very first open and apply full Flyme makeover + spring entrance
   for (const delay of [0.35, 0.75, 1.35, 2.1]) {
     after(delay, () => {
       if (!active) return;
       ensureMWHooks();
       for (const w of getMWWindows()) {
-        if (!isDressed(w)) {
-          dressMWWindow(w, true);
-        }
+        if (!isDressed(w)) dressMWWindow(w, true);
       }
     });
   }
 }
 
-// ---------------- Auto Top/Bottom Split View (with Spring Animation) ----------------
+// ---------------- Auto Top/Bottom Split View ----------------
 function arrangeSplitView() {
   const wins = getMWWindows();
   if (!wins.length) { log("当前没有打开的小窗"); return; }
   for (const bid of [...bubbles.keys()]) restoreBubble(bid, true);
 
   const o = orientation();
-  const [W, H] = screenSize();
+  const [W, H] = screenSizeFor(o);
   const ins = safeInsets(o);
   const gap = 10;
   const usableX = ins.left, usableY = ins.top;
@@ -527,13 +607,16 @@ function arrangeSplitView() {
 }
 
 // ============================================================
-// Modern Flyme Window Makeover + Top-Right 3 SF Buttons +
-// Bottom-Left & Bottom-Right Aspect Resize + 120Hz Animations
+// High-FPS Native Window Makeover:
+//  - Lightweight translucent chrome (0 GPU blur stalls)
+//  - SpringBoard-local 120Hz top-bar dragging (0 cross-process pan RPC)
+//  - Pure GPU-transform 120Hz corner resize preview (0 disk reads while dragging!)
 // ============================================================
 const bubbles = new Map();
 const closingSet = new Set();
 let WinCtrlCls = null, winCtrl = null;
-let resizeState = null; // { mw, corner, startX, startY, startF, titleH, aspect, hitFull }
+let dragState = null;   // { mw, parent, startPt, startCenter, orient, W, H }
+let resizeState = null; // { mw, parent, isRight, startPt, startF, titleH, aspect, orient, W, H, ins, lastF, hitFull }
 
 function defaultSizeRatio() {
   const s = strPref("windowSize", "中 (68%)");
@@ -570,13 +653,13 @@ function animateCloseWindow(w) {
   safe("animClose", () => {
     const l = w.layer();
     if (l) {
-      l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.72, 0.18), "fw_close_s");
-      l.addAnimation_forKey_(basicAnim("opacity", 1.0, 0.0, 0.17), "fw_close_o");
+      l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.72, 0.16), "fw_close_s");
+      l.addAnimation_forKey_(basicAnim("opacity", 1.0, 0.0, 0.15), "fw_close_o");
     }
     w.setAlpha_(0);
   });
 
-  after(0.18, () => {
+  after(0.17, () => {
     closingSet.delete(bid);
     safe("doClose", () => w.closeButtonAction_(null));
   });
@@ -593,12 +676,13 @@ function animateExpandToFullscreen(w) {
 
   safe("animFull", () => {
     const [W, H] = screenSize();
+    w.setTransform_([1, 0, 0, 1, 0, 0]);
     springMoveFrame(w, [0, 0, W, H], 24, 340);
-    fadeLayer(w, 1.0, 0.0, 0.22);
+    fadeLayer(w, 1.0, 0.0, 0.20);
     app().launchApplicationWithIdentifier_suspended_(bid, false);
   });
 
-  after(0.24, () => {
+  after(0.22, () => {
     closingSet.delete(bid);
     safe("closeAfterFull", () => w.closeButtonAction_(null));
   });
@@ -607,7 +691,7 @@ function animateExpandToFullscreen(w) {
 function makeTopIconButton(frame, symNames, tintCol, bgCol, target, action) {
   const b = cls("UIButton").buttonWithType_(0);
   b.setFrame_(frame);
-  b.setAutoresizingMask_(1); // flexible left margin -> anchored to top-right
+  b.setAutoresizingMask_(1);
   b.setBackgroundColor_(bgCol);
   b.setClipsToBounds_(true);
   b.layer().setCornerRadius_(Math.min(frame[2], frame[3]) / 2);
@@ -617,7 +701,6 @@ function makeTopIconButton(frame, symNames, tintCol, bgCol, target, action) {
     b.setImage_forState_(img, 0);
     b.setTintColor_(tintCol);
   } else {
-    // Crisp unicode fallback if an SF symbol name isn't present
     const fb = symNames[0].includes("xmark") ? "×" : symNames[0].includes("arrow.up") ? "⤢" : "−";
     b.setTitle_forState_(fb, 0);
     b.setTitleColor_forState_(tintCol, 0);
@@ -627,17 +710,16 @@ function makeTopIconButton(frame, symNames, tintCol, bgCol, target, action) {
   return b;
 }
 
-function makeCornerHandle(wFrame, isRight, target) {
-  const W = Number(wFrame[2]) || 240, H = Number(wFrame[3]) || 420;
-  const hs = 36; // generous invisible 36x36 touch zone
+function makeCornerHandle(wBounds, isRight, target) {
+  const W = Number(wBounds[2]) || 240, H = Number(wBounds[3]) || 420;
+  const hs = 36;
   const x = isRight ? (W - hs) : 0;
   const y = H - hs;
   const h = cls("UIView").alloc().initWithFrame_([x, y, hs, hs]);
   h.setTag_(isRight ? BR_RESIZE_TAG : BL_RESIZE_TAG);
   h.setBackgroundColor_(color("clearColor"));
-  h.setAutoresizingMask_(isRight ? (1 | 8) : (4 | 8)); // lock to bottom-right or bottom-left
+  h.setAutoresizingMask_(isRight ? (1 | 8) : (4 | 8));
 
-  // Sleek curved corner indicator arc (two soft rounded bars forming a subtle L arc)
   const barCol = rgba(1, 1, 1, 0.52);
   const borderCol = rgba(0, 0, 0, 0.22).CGColor();
   const hBar = cls("UIView").alloc().initWithFrame_(isRight ? [hs - 19, hs - 6.5, 14, 3.5] : [5, hs - 6.5, 14, 3.5]);
@@ -673,11 +755,53 @@ function setCornerGlow(mw, glowing) {
       l.setBorderColor_(rgba(0.22, 0.60, 1.0, 0.98).CGColor());
     } else {
       l.setBorderWidth_(1.0);
-      l.setBorderColor_(rgba(1, 1, 1, 0.30).CGColor());
+      l.setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
     }
   });
 }
 
+// 120Hz SpringBoard-local window dragging (bypasses cross-process MilkyWay pan!)
+function handleLocalTopBarPan(g) {
+  const mw = ownerMWWindow(g.view());
+  if (!mw) return;
+  const st = Number(g.state());
+  const parent = mw.superview();
+  if (!parent) return;
+
+  if (st === 1) {
+    const o = orientation();
+    const [W, H] = screenSizeFor(o);
+    const pt = g.locationInView_(parent);
+    const c = mw.center();
+    dragState = {
+      mw, parent, orient: o, W, H,
+      startPt: [Number(pt[0]), Number(pt[1])],
+      startCenter: [Number(c[0]), Number(c[1])]
+    };
+    parent.bringSubviewToFront_(mw);
+  } else if (st === 2 && dragState && dragState.mw.isEqual_(mw)) {
+    const pt = g.locationInView_(dragState.parent);
+    const nx = dragState.startCenter[0] + (Number(pt[0]) - dragState.startPt[0]);
+    const ny = dragState.startCenter[1] + (Number(pt[1]) - dragState.startPt[1]);
+    mw.setCenter_([nx, ny]); // Pure local CALayer move -> butter-smooth 120Hz!
+  } else if ((st === 3 || st === 4) && dragState && dragState.mw.isEqual_(mw)) {
+    const { W, orient } = dragState;
+    dragState = null;
+    safe("localPanEnd", () => {
+      const f = mw.frame();
+      const x = Number(f[0]), w = Number(f[2]), cx = x + w / 2;
+      if (boolPref("edgeBubble", true) && (cx < 62 || x < -w * 0.32)) {
+        dockToBubble(mw, 0);
+      } else if (boolPref("edgeBubble", true) && (cx > W - 62 || x + w > W + w * 0.32)) {
+        dockToBubble(mw, 1);
+      } else {
+        clampWindowIntoSafeArea(mw, orient);
+      }
+    });
+  }
+}
+
+// 120Hz Pure GPU-Transform Corner Resize (ZERO cross-process layoutSubviews & ZERO disk I/O while dragging!)
 function handleCornerResize(g, isRight) {
   const handle = g.view();
   const mw = ownerMWWindow(handle);
@@ -686,90 +810,99 @@ function handleCornerResize(g, isRight) {
   const parent = mw.superview();
   if (!parent) return;
 
-  const [W, H] = screenSize();
-  const o = orientation();
-  const ins = safeInsets(o);
-
   if (st === 1) {
+    const o = orientation();
+    const [W, H] = screenSizeFor(o);
+    const ins = safeInsets(o);
     const f = mw.frame();
     const bar = mw.titleBar();
     const titleH = bar ? Number(bar.bounds()[3]) || 24 : 24;
     const pt = g.locationInView_(parent);
     const curW = Math.max(100, Number(f[2]));
     const curH = Math.max(140, Number(f[3]) - titleH);
-    const screenAspect = H / W;
-    // Keep clean aspect ratio (prefer screen aspect so app never looks squished)
-    const aspect = (curH / curW > 0.45 && curH / curW < 2.6) ? (curH / curW) : screenAspect;
+    const aspect = (curH / curW > 0.45 && curH / curW < 2.6) ? (curH / curW) : (Math.max(W, H) / Math.min(W, H));
+    const sf = [Number(f[0]), Number(f[1]), Number(f[2]), Number(f[3])];
     resizeState = {
-      mw, isRight,
+      mw, parent, isRight, orient: o, W, H, ins,
       startPt: [Number(pt[0]), Number(pt[1])],
-      startF: [Number(f[0]), Number(f[1]), Number(f[2]), Number(f[3])],
+      startF: sf,
+      lastF: sf.slice(),
       titleH, aspect, hitFull: false
     };
     parent.bringSubviewToFront_(mw);
     haptic(0);
-    // Highlight dragged corner
     const b1 = handle.viewWithTag_(901), b2 = handle.viewWithTag_(902);
     if (b1) b1.setBackgroundColor_(color("systemBlueColor"));
     if (b2) b2.setBackgroundColor_(color("systemBlueColor"));
   } else if (st === 2 && resizeState && resizeState.mw.isEqual_(mw)) {
-    const pt = g.locationInView_(parent);
-    const dx = Number(pt[0]) - resizeState.startPt[0];
-    const dy = Number(pt[1]) - resizeState.startPt[1];
-    // 1:1 direct finger tracking: follow whichever axis (horizontal or vertical) moved further so the corner never lags behind your finger!
+    const rs = resizeState;
+    const pt = g.locationInView_(rs.parent);
+    const dx = Number(pt[0]) - rs.startPt[0];
+    const dy = Number(pt[1]) - rs.startPt[1];
     const hDelta = isRight ? dx : -dx;
-    const vDelta = dy / resizeState.aspect;
+    const vDelta = dy / rs.aspect;
     const deltaW = Math.abs(hDelta) >= Math.abs(vDelta) ? hDelta : vDelta;
 
-    const shortEdge = Math.min(W, H);
-    const minW = Math.round(shortEdge * (o >= 3 ? 0.36 : 0.48));
-    const maxW = Math.round(W * 0.94);
-    const maxH = H - ins.top - ins.bottom + 8;
+    const shortEdge = Math.min(rs.W, rs.H);
+    const minW = Math.round(shortEdge * (rs.orient >= 3 ? 0.36 : 0.48));
+    const maxW = Math.round(rs.W * 0.94);
+    const maxH = rs.H - rs.ins.top - rs.ins.bottom + 8;
 
-    let newW = Math.max(minW, Math.min(maxW, Math.round(resizeState.startF[2] + deltaW)));
-    let newH = Math.round(resizeState.titleH + newW * resizeState.aspect);
+    let newW = Math.max(minW, Math.min(maxW, Math.round(rs.startF[2] + deltaW)));
+    let newH = Math.round(rs.titleH + newW * rs.aspect);
     if (newH > maxH) {
       newH = maxH;
-      newW = Math.max(minW, Math.round((newH - resizeState.titleH) / resizeState.aspect));
+      newW = Math.max(minW, Math.round((newH - rs.titleH) / rs.aspect));
     }
 
-    let newX = isRight ? resizeState.startF[0] : (resizeState.startF[0] + resizeState.startF[2] - newW);
-    let newY = resizeState.startF[1];
-    // Keep window comfortably inside horizontal screen bounds while expanding
+    let newX = isRight ? rs.startF[0] : (rs.startF[0] + rs.startF[2] - newW);
+    let newY = rs.startF[1];
     if (newX < 4) newX = 4;
-    if (newX + newW > W - 4) newX = Math.max(4, W - newW - 4);
-    if (newY + newH > H - 6) newY = Math.max(ins.top, H - newH - 6);
+    if (newX + newW > rs.W - 4) newX = Math.max(4, rs.W - newW - 4);
+    if (newY + newH > rs.H - 6) newY = Math.max(rs.ins.top, rs.H - newH - 6);
 
-    mw.setFrame_([newX, newY, newW, newH]);
-    mw.layoutSubviews();
+    rs.lastF = [newX, newY, newW, newH];
 
-    const shouldFull = boolPref("dragToFullscreen", true) && (newW >= W * FULLSCREEN_THRESHOLD || newH >= maxH - 12);
-    if (shouldFull !== resizeState.hitFull) {
-      resizeState.hitFull = shouldFull;
+    // Pure GPU affine transform preview -> zero cross-process RPC, zero disk reads, butter-smooth 120Hz!
+    const sx = newW / rs.startF[2];
+    const sy = newH / rs.startF[3];
+    const oldCx = rs.startF[0] + rs.startF[2] / 2;
+    const oldCy = rs.startF[1] + rs.startF[3] / 2;
+    const newCx = newX + newW / 2;
+    const newCy = newY + newH / 2;
+    mw.setTransform_([sx, 0, 0, sy, newCx - oldCx, newCy - oldCy]);
+
+    const shouldFull = boolPref("dragToFullscreen", true) && (newW >= rs.W * FULLSCREEN_THRESHOLD || newH >= maxH - 12);
+    if (shouldFull !== rs.hitFull) {
+      rs.hitFull = shouldFull;
       setCornerGlow(mw, shouldFull);
       if (shouldFull) haptic(1);
     }
   } else if ((st === 3 || st === 4) && resizeState && resizeState.mw.isEqual_(mw)) {
+    const rs = resizeState;
+    resizeState = null;
     const b1 = handle.viewWithTag_(901), b2 = handle.viewWithTag_(902);
     if (b1) b1.setBackgroundColor_(rgba(1, 1, 1, 0.52));
     if (b2) b2.setBackgroundColor_(rgba(1, 1, 1, 0.52));
-    const triggerFull = resizeState.hitFull && boolPref("dragToFullscreen", true);
-    resizeState = null;
     setCornerGlow(mw, false);
 
-    if (triggerFull) {
+    // Commit exact frame ONCE on release!
+    mw.setTransform_([1, 0, 0, 1, 0, 0]);
+    mw.setFrame_(rs.lastF);
+    mw.layoutSubviews();
+
+    if (rs.hitFull && boolPref("dragToFullscreen", true)) {
       animateExpandToFullscreen(mw);
     } else {
-      // Gentle spring settle back into safe area if needed
-      clampWindowIntoSafeArea(mw);
+      clampWindowIntoSafeArea(mw, rs.orient);
     }
   }
 }
 
-function clampWindowIntoSafeArea(mw) {
+function clampWindowIntoSafeArea(mw, knownOrient) {
   safe("clampSafe", () => {
-    const o = orientation();
-    const [W, H] = screenSize();
+    const o = knownOrient || orientation();
+    const [W, H] = screenSizeFor(o);
     const ins = safeInsets(o);
     const f = mw.frame();
     let x = Number(f[0]), y = Number(f[1]), w = Number(f[2]), h = Number(f[3]);
@@ -777,7 +910,7 @@ function clampWindowIntoSafeArea(mw) {
     const minVisible = 64;
     if (nx < -w + minVisible) nx = 8;
     if (nx > W - minVisible) nx = W - w - 8;
-    if (ny < ins.top) ny = ins.top + 4; // never stuck behind Dynamic Island!
+    if (ny < ins.top) ny = ins.top + 4;
     if (ny > H - ins.bottom - 44) ny = Math.max(ins.top + 4, H - ins.bottom - 68);
     if (Math.abs(nx - x) > 1 || Math.abs(ny - y) > 1) {
       springMoveCenter(mw, [x + w / 2, y + h / 2], [nx + w / 2, ny + h / 2], 20, 310);
@@ -808,6 +941,11 @@ function ensureWinCtrl() {
       const mw = ownerMWWindow(btn);
       if (mw) animateCloseWindow(mw);
     }],
+    "fw_localPan:": ["v24@0:8@16", (self, orig, g) => handleLocalTopBarPan(g)],
+    "fw_localTap:": ["v24@0:8@16", (self, orig, g) => {
+      const mw = ownerMWWindow(g.view());
+      if (mw && mw.superview()) mw.superview().bringSubviewToFront_(mw);
+    }],
     "fw_resizeBL:": ["v24@0:8@16", (self, orig, g) => handleCornerResize(g, false)],
     "fw_resizeBR:": ["v24@0:8@16", (self, orig, g) => handleCornerResize(g, true)]
   });
@@ -822,27 +960,23 @@ function dressMWWindow(w, animateEntrance) {
   safe("dressMW", () => {
     const already = isDressed(w);
 
-    // 1. Position new window FIRST so bar.bounds() and w.bounds() match exact final geometry before adding autoresizing subviews!
     if (animateEntrance && !already) {
       positionAndPopWindow(w);
     }
 
-    // 2. Modern continuous rounded corners & crisp glass border
     const layer = w.layer();
     if (layer) {
       layer.setCornerRadius_(22);
       if (layer.respondsToSelector_("setCornerCurve:")) layer.setCornerCurve_("continuous");
       layer.setBorderWidth_(1.0);
-      layer.setBorderColor_(rgba(1, 1, 1, 0.30).CGColor());
+      layer.setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
     }
 
-    // 3. Replace legacy ugly title bar & 4 cryptic dots with sleek frosted bar + top-right 3 SF buttons
     const bar = w.titleBar();
     if (bar && !already) {
       bar.setBackgroundColor_(color("clearColor"));
       bar.setClipsToBounds_(true);
 
-      // Hide all 4 confusing legacy dots + legacy title text
       for (const prop of ["closeButton", "minButton", "maxButton", "sizeChanger", "titleLabel"]) {
         try {
           const old = w[prop]();
@@ -858,26 +992,25 @@ function dressMWWindow(w, animateEntrance) {
       const bw = Number(bf[2]) || Number(w.bounds()[2]) || 260;
       const bh = Number(bf[3]) || 24;
 
+      // Lightweight adaptive translucent bar (NO real-time UIVisualEffectView blur -> silky 120Hz!)
       const chrome = cls("UIView").alloc().initWithFrame_([0, 0, bw, bh]);
       chrome.setTag_(DRESS_TAG);
       chrome.setAutoresizingMask_(18);
-      chrome.setBackgroundColor_(color("clearColor"));
+      chrome.setBackgroundColor_(adaptiveSurface(0.92));
 
-      // System frosted glass bar background (auto Light/Dark)
-      const blur = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(10));
-      blur.setFrame_([0, 0, bw, bh]);
-      blur.setAutoresizingMask_(18);
-      blur.setUserInteractionEnabled_(false);
-      chrome.addSubview_(blur);
+      // Attach SpringBoard-local pan & tap directly on chrome so dragging NEVER round-trips to jinsb!
+      const localPan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(winCtrl, "fw_localPan:");
+      localPan.setMaximumNumberOfTouches_(1);
+      chrome.addGestureRecognizer_(localPan);
+      const localTap = cls("UITapGestureRecognizer").alloc().initWithTarget_action_(winCtrl, "fw_localTap:");
+      chrome.addGestureRecognizer_(localTap);
 
-      // Subtle hairline divider under top bar
       const sep = cls("UIView").alloc().initWithFrame_([0, bh - 0.5, bw, 0.5]);
       sep.setAutoresizingMask_(2 | 8);
-      sep.setBackgroundColor_(rgba(0.5, 0.5, 0.55, 0.25));
+      sep.setBackgroundColor_(rgba(0.5, 0.5, 0.55, 0.22));
       sep.setUserInteractionEnabled_(false);
       chrome.addSubview_(sep);
 
-      // Top-left subtle mini app icon
       const bid = safe("wBid", () => String(w.bundleIdentifier() || ""));
       const appImg = getAppIcon(bid);
       if (appImg) {
@@ -892,7 +1025,6 @@ function dressMWWindow(w, animateEntrance) {
         chrome.addSubview_(iv);
       }
 
-      // Centered Flyme pill drag handle
       const pillW = 28, pillH = 4;
       const pill = cls("UIView").alloc().initWithFrame_([Math.round((bw - pillW) / 2), Math.round((bh - pillH) / 2), pillW, pillH]);
       pill.setBackgroundColor_(color("tertiaryLabelColor"));
@@ -901,11 +1033,9 @@ function dressMWWindow(w, animateEntrance) {
       pill.setUserInteractionEnabled_(false);
       chrome.addSubview_(pill);
 
-      // Top-right 3 crystal-clear SF Symbol buttons: [Bubble] [Fullscreen] [Close]
       const btnS = Math.max(18, Math.min(20, bh - 4));
       const btnY = Math.round((bh - btnS) / 2);
-      const gap = 6;
-      const rightPad = 9;
+      const gap = 6, rightPad = 9;
       const xClose = bw - rightPad - btnS;
       const xFull = xClose - gap - btnS;
       const xBubble = xFull - gap - btnS;
@@ -932,7 +1062,6 @@ function dressMWWindow(w, animateEntrance) {
       bar.addSubview_(chrome);
     }
 
-    // 4. Add bottom-left & bottom-right natural aspect-locked resize handles using exact w.bounds()
     if (!w.viewWithTag_(BR_RESIZE_TAG)) {
       const wb = w.bounds();
       w.addSubview_(makeCornerHandle(wb, false, winCtrl));
@@ -944,7 +1073,7 @@ function dressMWWindow(w, animateEntrance) {
 function positionAndPopWindow(w) {
   safe("posPop", () => {
     const o = orientation();
-    const [W, H] = screenSize();
+    const [W, H] = screenSizeFor(o);
     const ins = safeInsets(o);
     const ratio = defaultSizeRatio();
     const shortEdge = Math.min(W, H);
@@ -966,13 +1095,12 @@ function positionAndPopWindow(w) {
     w.setFrame_([x, y, targetW, targetH]);
     w.layoutSubviews();
 
-    // 120Hz elastic spring pop-in!
-    fadeLayer(w, 0.0, 1.0, 0.22);
-    springScale(w, 0.66, 1.0, 17, 310);
+    fadeLayer(w, 0.0, 1.0, 0.20);
+    springScale(w, 0.68, 1.0, 18, 330);
   });
 }
 
-// ---------------- Edge Floating Mini Bubbles (with Spring Animations) ----------------
+// ---------------- Lightweight Edge Floating Mini Bubbles ----------------
 let BubbleHandler = null, bubbleTargetObj = null;
 
 function ensureBubbleHandler() {
@@ -1008,8 +1136,9 @@ function ensureBubbleHandler() {
       }
       if (!info) return;
       const st = Number(g.state());
-      const o = orientation();
-      const [W, H] = screenSize();
+      if (st === 1) info.dragOrient = orientation();
+      const o = info.dragOrient || 1;
+      const [W, H] = screenSizeFor(o);
       const ins = safeInsets(o);
       const trans = g.translationInView_(info.win);
       const curF = info.win.frame();
@@ -1017,7 +1146,7 @@ function ensureBubbleHandler() {
       const [dx, dy] = fixedVecToInterface(trans, o);
       const newX = ix + dx, newY = iy + dy;
       g.setTranslation_inView_([0, 0], info.win);
-      const size = 54;
+      const size = 52;
       if (st === 2) {
         const clampY = Math.max(ins.top + 8, Math.min(H - ins.bottom - size - 8, newY));
         const clampX = Math.max(0, Math.min(W - size, newX));
@@ -1026,8 +1155,8 @@ function ensureBubbleHandler() {
         info.side = (newX + size / 2) < W / 2 ? 0 : 1;
         const snapX = info.side === 0 ? 4 : W - size - 4;
         const clampY = Math.max(ins.top + 8, Math.min(H - ins.bottom - size - 8, newY));
-        const targetFixed = toFixedRect([snapX, clampY, size, size], o);
-        springMoveFrame(info.win, targetFixed, 20, 320);
+        info.pos = [snapX + size / 2, clampY + size / 2];
+        springMoveFrame(info.win, toFixedRect([snapX, clampY, size, size], o), 20, 320);
       }
     }]
   });
@@ -1044,23 +1173,22 @@ function dockToBubble(mw, preferredSide) {
     const scene = sceneNow();
     if (!scene) return;
     const o = orientation();
-    const [W, H] = screenSize();
+    const [W, H] = screenSizeFor(o);
     const ins = safeInsets(o);
     const savedFrame = mw.frame();
     const cx = Number(savedFrame[0]) + Number(savedFrame[2]) / 2;
     const side = preferredSide !== undefined ? preferredSide : (cx < W / 2 ? 0 : 1);
-    const size = 54;
+    const size = 52;
     const idx = bubbles.size;
-    const y = Math.max(ins.top + 18, Math.min(H - ins.bottom - size - 18, Math.round(Number(savedFrame[1]) || (ins.top + 80)) + idx * 62));
+    const y = Math.max(ins.top + 18, Math.min(H - ins.bottom - size - 18, Math.round(Number(savedFrame[1]) || (ins.top + 80)) + idx * 60));
     const x = side === 0 ? 4 : W - size - 4;
 
-    // Animate window shrinking smoothly toward the edge bubble
     const l = mw.layer();
     const NV = cls("NSValue");
     if (l && NV) {
-      l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.28, 0.20), "fw_dock_s");
-      l.addAnimation_forKey_(basicAnim("position", NV.valueWithCGPoint_([cx, Number(savedFrame[1]) + Number(savedFrame[3]) / 2]), NV.valueWithCGPoint_([x + size / 2, y + size / 2]), 0.20), "fw_dock_p");
-      l.addAnimation_forKey_(basicAnim("opacity", 1.0, 0.0, 0.18), "fw_dock_o");
+      l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.28, 0.18), "fw_dock_s");
+      l.addAnimation_forKey_(basicAnim("position", NV.valueWithCGPoint_([cx, Number(savedFrame[1]) + Number(savedFrame[3]) / 2]), NV.valueWithCGPoint_([x + size / 2, y + size / 2]), 0.18), "fw_dock_p");
+      l.addAnimation_forKey_(basicAnim("opacity", 1.0, 0.0, 0.16), "fw_dock_o");
     }
 
     const bWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
@@ -1071,20 +1199,16 @@ function dockToBubble(mw, preferredSide) {
 
     const box = cls("UIView").alloc().initWithFrame_([0, 0, size, size]);
     box.setAutoresizingMask_(18);
+    box.setBackgroundColor_(adaptiveSurface(0.92));
     box.setClipsToBounds_(true);
-    box.layer().setCornerRadius_(17);
+    box.layer().setCornerRadius_(16);
     if (box.layer().respondsToSelector_("setCornerCurve:")) box.layer().setCornerCurve_("continuous");
-    box.layer().setBorderWidth_(1.2);
-    box.layer().setBorderColor_(rgba(1, 1, 1, 0.36).CGColor());
-
-    const blur = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
-    blur.setFrame_([0, 0, size, size]);
-    blur.setAutoresizingMask_(18);
-    box.addSubview_(blur);
+    box.layer().setBorderWidth_(1.1);
+    box.layer().setBorderColor_(rgba(1, 1, 1, 0.34).CGColor());
 
     const img = getAppIcon(bid);
     if (img) {
-      const iv = cls("UIImageView").alloc().initWithFrame_([6, 6, size - 12, size - 12]);
+      const iv = cls("UIImageView").alloc().initWithFrame_([5, 5, size - 10, size - 10]);
       iv.setImage_(img);
       iv.setContentMode_(1);
       iv.setClipsToBounds_(true);
@@ -1107,13 +1231,13 @@ function dockToBubble(mw, preferredSide) {
     bubbles.set(bid, { win: bWin, view: box, mw, savedFrame, side, pos: [x + size / 2, y + size / 2] });
     haptic(0);
 
-    after(0.16, () => {
+    after(0.15, () => {
       if (!bubbles.has(bid)) return;
       safe("showBubble", () => {
         mw.setHidden_(true);
         bWin.setHidden_(false);
-        fadeLayer(box, 0.0, 1.0, 0.18);
-        springScale(box, 0.35, 1.0, 15, 360);
+        fadeLayer(box, 0.0, 1.0, 0.16);
+        springScale(box, 0.38, 1.0, 16, 360);
       });
     });
   });
@@ -1137,7 +1261,7 @@ function restoreBubble(bid, silent) {
     if (!mw) return;
 
     const o = orientation();
-    const [W, H] = screenSize();
+    const [W, H] = screenSizeFor(o);
     const ins = safeInsets(o);
     let [x, y, w, h] = info.savedFrame || [40, ins.top + 20, Math.round(W * 0.68), Math.round(H * 0.52)];
     x = Math.max(ins.left, Math.min(W - w - ins.right, x));
@@ -1150,9 +1274,9 @@ function restoreBubble(bid, silent) {
     if (mw.superview()) mw.superview().bringSubviewToFront_(mw);
 
     if (!silent) {
-      fadeLayer(mw, 0.0, 1.0, 0.20);
-      springScale(mw, 0.35, 1.0, 18, 310);
-      if (fromPos) springMoveCenter(mw, fromPos, [x + w / 2, y + h / 2], 19, 300);
+      fadeLayer(mw, 0.0, 1.0, 0.18);
+      springScale(mw, 0.38, 1.0, 18, 320);
+      if (fromPos) springMoveCenter(mw, fromPos, [x + w / 2, y + h / 2], 19, 310);
     }
   });
 }
@@ -1166,7 +1290,7 @@ function closeAllWindows(silent) {
   if (!silent) haptic(1);
 }
 
-// ---------------- Hook MilkyWay Windows (lazy retry) ----------------
+// ---------------- Hook MilkyWay Windows (lazy on demand) ----------------
 let mwHooksInstalled = false;
 function ensureMWHooks() {
   if (mwHooksInstalled) return true;
@@ -1178,25 +1302,6 @@ function ensureMWHooks() {
       after(0.10, () => { if (active) dressMWWindow(res, true); });
     }
     return res;
-  });
-
-  hook("MWWindowView", "titleBarPanAction:", (self, orig, g) => {
-    orig();
-    if (!active) return;
-    const st = Number(g.state());
-    if (st !== 3 && st !== 4) return;
-    safe("panEnd", () => {
-      const [W] = screenSize();
-      const f = self.frame();
-      const x = Number(f[0]), w = Number(f[2]), cx = x + w / 2;
-      if (boolPref("edgeBubble", true) && (cx < 62 || x < -w * 0.32)) {
-        dockToBubble(self, 0);
-      } else if (boolPref("edgeBubble", true) && (cx > W - 62 || x + w > W + w * 0.32)) {
-        dockToBubble(self, 1);
-      } else {
-        clampWindowIntoSafeArea(self);
-      }
-    });
   });
 
   hook("MWWindowView", "minButtonAction:", (self, orig, sender) => {
@@ -1229,23 +1334,24 @@ function ensureMWHooks() {
 }
 
 // ============================================================
-// Authentic Flyme Fan Dock (双圈扇形小窗菜单 + 120Hz 弹簧动效)
+// Lower, Snugger, Zero-Lag Flyme Fan Dock (双圈扇形小窗菜单)
 // ============================================================
+// Anchored lower into the true bottom-right corner with tighter 1-thumb arc radii!
 const FAN_SLOTS_RIGHT = [
-  { r: 186, deg: -102 },
-  { r: 186, deg: -124 },
-  { r: 186, deg: -146 },
-  { r: 186, deg: -168 },
-  { r: 112, deg: -118 },
-  { r: 112, deg: -152 } // slot 5 = "More"
+  { r: 168, deg: -106 },
+  { r: 168, deg: -127 },
+  { r: 168, deg: -148 },
+  { r: 168, deg: -169 },
+  { r: 100, deg: -120 },
+  { r: 100, deg: -154 } // slot 5 = "More"
 ];
-const FAN_ICON_SIZE = 54;
-const FAN_BG_RADIUS = 232;
+const FAN_ICON_SIZE = 52;
+const FAN_BG_RADIUS = 210;
 
 let FanHandlerCls = null, fanHandler = null;
 let fanWin = null, fanRoot = null, fanDisc = null, fanPill = null, fanPillLbl = null;
-let fanOpen = false, fanSide = 1;
-let fanAnchor = [390, 846], fanItems = [], fanSelected = -1;
+let fanOpen = false, fanSide = 1, fanOrient = 1;
+let fanAnchor = [391, 854], fanItems = [], fanSelected = -1;
 
 function fanScale(o) {
   return o >= 3 ? 0.86 : 1.0;
@@ -1282,33 +1388,34 @@ function ensureFanUI(scene) {
   fanWin.setHidden_(true);
 
   fanRoot = cls("UIView").alloc().initWithFrame_([0, 0, W, H]);
-  fanRoot.setBackgroundColor_(rgba(0, 0, 0, 0.22));
+  fanRoot.setBackgroundColor_(rgba(0, 0, 0, 0.20));
   fanRoot.setClipsToBounds_(true);
   fanRoot.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(fanHandler, "fw_fanBgTap:"));
   fanWin.addSubview_(fanRoot);
 
+  // Lightweight adaptive translucent quarter-circle disc (NO heavy blur pass!)
   const d = FAN_BG_RADIUS * 2;
-  fanDisc = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
-  fanDisc.setFrame_([0, 0, d, d]);
+  fanDisc = cls("UIView").alloc().initWithFrame_([0, 0, d, d]);
+  fanDisc.setBackgroundColor_(adaptiveSurface(0.88));
   fanDisc.setClipsToBounds_(true);
   fanDisc.layer().setCornerRadius_(FAN_BG_RADIUS);
   fanDisc.layer().setBorderWidth_(1.0);
-  fanDisc.layer().setBorderColor_(rgba(1, 1, 1, 0.30).CGColor());
+  fanDisc.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
   fanDisc.setUserInteractionEnabled_(false);
   fanRoot.addSubview_(fanDisc);
 
-  fanPill = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
-  fanPill.setFrame_([0, 0, 148, 32]);
+  fanPill = cls("UIView").alloc().initWithFrame_([0, 0, 144, 30]);
+  fanPill.setBackgroundColor_(adaptiveSurface(0.92));
   fanPill.setClipsToBounds_(true);
-  fanPill.layer().setCornerRadius_(16);
+  fanPill.layer().setCornerRadius_(15);
   fanPill.layer().setBorderWidth_(0.8);
-  fanPill.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
+  fanPill.layer().setBorderColor_(rgba(1, 1, 1, 0.26).CGColor());
   fanPill.setUserInteractionEnabled_(false);
-  fanPillLbl = cls("UILabel").alloc().initWithFrame_([10, 0, 128, 32]);
+  fanPillLbl = cls("UILabel").alloc().initWithFrame_([10, 0, 124, 30]);
   fanPillLbl.setTextAlignment_(1);
-  fanPillLbl.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
+  fanPillLbl.setFont_(cls("UIFont").boldSystemFontOfSize_(13.5));
   fanPillLbl.setTextColor_(color("labelColor"));
-  fanPill.contentView().addSubview_(fanPillLbl);
+  fanPill.addSubview_(fanPillLbl);
   fanRoot.addSubview_(fanPill);
 }
 
@@ -1326,13 +1433,13 @@ function buildFanItemButton(slotIdx, entry, isMore, targetCenter) {
   b.setCenter_(targetCenter);
   b.setClipsToBounds_(true);
   b.layer().setCornerRadius_(s / 2);
-  b.layer().setBorderWidth_(1.5);
-  b.layer().setBorderColor_(rgba(1, 1, 1, 0.40).CGColor());
+  b.layer().setBorderWidth_(1.4);
+  b.layer().setBorderColor_(rgba(1, 1, 1, 0.38).CGColor());
   b.addTarget_action_forControlEvents_(fanHandler, "fw_fanSlotTap:", 64);
 
   if (isMore) {
     b.setBackgroundColor_(rgba(0.16, 0.48, 0.98, 0.92));
-    const sym = makeSymbolImage(["square.grid.2x2.fill", "ellipsis"], 20, 6);
+    const sym = makeSymbolImage(["square.grid.2x2.fill", "ellipsis"], 19, 6);
     if (sym) {
       b.setImage_forState_(sym, 0);
       b.setTintColor_(color("whiteColor"));
@@ -1340,7 +1447,7 @@ function buildFanItemButton(slotIdx, entry, isMore, targetCenter) {
       const lbl = cls("UILabel").alloc().initWithFrame_([0, 0, s, s]);
       lbl.setText_("更多");
       lbl.setTextAlignment_(1);
-      lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
+      lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(13));
       lbl.setTextColor_(color("whiteColor"));
       lbl.setUserInteractionEnabled_(false);
       b.addSubview_(lbl);
@@ -1383,38 +1490,39 @@ function highlightFanSlot(idx) {
   if (prev >= 0 && fanItems[prev]) {
     const b = fanItems[prev].btn;
     b.setTransform_([1, 0, 0, 1, 0, 0]);
-    b.layer().setBorderWidth_(1.5);
-    b.layer().setBorderColor_(rgba(1, 1, 1, 0.40).CGColor());
-    springScale(b, 1.26, 1.0, 18, 360);
+    b.layer().setBorderWidth_(1.4);
+    b.layer().setBorderColor_(rgba(1, 1, 1, 0.38).CGColor());
+    springScale(b, 1.24, 1.0, 19, 380);
   }
   if (idx >= 0 && fanItems[idx]) {
     const it = fanItems[idx];
     const b = it.btn;
-    b.setTransform_([1.26, 0, 0, 1.26, 0, 0]);
-    b.layer().setBorderWidth_(2.6);
+    b.setTransform_([1.24, 0, 0, 1.24, 0, 0]);
+    b.layer().setBorderWidth_(2.5);
     b.layer().setBorderColor_(rgba(0.24, 0.62, 1.0, 0.98).CGColor());
     fanRoot.bringSubviewToFront_(b);
-    springScale(b, 1.0, 1.26, 15, 380);
+    springScale(b, 1.0, 1.24, 16, 400);
     updateFanPill(it.isMore ? "更多应用" : it.entry.name, true);
   } else {
     updateFanPill("滑向图标松手即开", true);
   }
 }
 
-function openFan(side) {
+function openFan(side, knownOrient) {
   if (!active || typeof newClass !== "function") return;
   closeGrid();
-  ensureMWHooks();
   const scene = sceneNow();
   if (!scene) return;
   ensureFanUI(scene);
   if (!fanWin) return;
 
-  refreshAppList();
-  const o = orientation();
-  const [W, H] = screenSize();
+  refreshAppList(false); // 0ms cached hit!
+  const o = knownOrient || orientation();
+  fanOrient = o;
+  const [W, H] = screenSizeFor(o);
   fanSide = side === 0 ? 0 : 1;
-  fanAnchor = fanSide === 1 ? [W - 3, H - 6] : [3, H - 6];
+  // Slightly lower anchor so the fan hugs the very bottom corner naturally
+  fanAnchor = fanSide === 1 ? [W - 2, H + 4] : [2, H + 4];
 
   safe("openFan", () => {
     if (!scene.isEqual_(fanWin.windowScene())) fanWin.setWindowScene_(scene);
@@ -1430,9 +1538,9 @@ function openFan(side) {
     fanDisc.setCenter_(fanAnchor);
     fanDisc.setAlpha_(1);
 
-    const pillW = 148, pillH = 32;
-    const pillX = fanSide === 1 ? Math.max(16, W - Math.round(210 * fScale)) : Math.min(W - pillW - 16, Math.round(62 * fScale));
-    const pillY = Math.max(safeInsets(o).top + 10, H - bgRad - 44);
+    const pillW = 144, pillH = 30;
+    const pillX = fanSide === 1 ? Math.max(16, W - Math.round(192 * fScale)) : Math.min(W - pillW - 16, Math.round(52 * fScale));
+    const pillY = Math.max(safeInsets(o).top + 10, H - bgRad - 36);
     fanPill.setFrame_([pillX, pillY, pillW, pillH]);
     fanPillLbl.setFrame_([10, 0, pillW - 20, pillH]);
     updateFanPill("滑向图标松手即开", true);
@@ -1450,13 +1558,12 @@ function openFan(side) {
     fanWin.setHidden_(false);
     fanOpen = true;
 
-    // 120Hz spring fan-out animations!
-    fadeLayer(fanRoot, 0.0, 1.0, 0.18);
-    springScale(fanDisc, 0.25, 1.0, 19, 320);
-    springScale(fanPill, 0.80, 1.0, 18, 340);
+    fadeLayer(fanRoot, 0.0, 1.0, 0.16);
+    springScale(fanDisc, 0.30, 1.0, 20, 340);
+    springScale(fanPill, 0.84, 1.0, 19, 360);
     for (const it of fanItems) {
-      springMoveCenter(it.btn, fanAnchor, it.center, 16, 310);
-      springScale(it.btn, 0.35, 1.0, 16, 330);
+      springMoveCenter(it.btn, fanAnchor, it.center, 18, 330);
+      springScale(it.btn, 0.40, 1.0, 18, 350);
     }
   });
 }
@@ -1466,18 +1573,18 @@ function closeFan() {
   fanOpen = false;
   fanSelected = -1;
   safe("closeFan", () => {
-    fadeLayer(fanRoot, 1.0, 0.0, 0.16);
+    fadeLayer(fanRoot, 1.0, 0.0, 0.14);
     const l = fanDisc.layer();
-    if (l) l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.35, 0.16), "fw_cdisc");
+    if (l) l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.38, 0.14), "fw_cdisc");
     const NV = cls("NSValue");
     for (const it of fanItems) {
       const bl = it.btn.layer();
       if (bl && NV) {
-        bl.addAnimation_forKey_(basicAnim("position", NV.valueWithCGPoint_(it.center), NV.valueWithCGPoint_(fanAnchor), 0.15), "fw_cp");
-        bl.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.35, 0.15), "fw_cs");
+        bl.addAnimation_forKey_(basicAnim("position", NV.valueWithCGPoint_(it.center), NV.valueWithCGPoint_(fanAnchor), 0.13), "fw_cp");
+        bl.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.38, 0.13), "fw_cs");
       }
     }
-    after(0.17, () => { if (!fanOpen && fanWin) fanWin.setHidden_(true); });
+    after(0.15, () => { if (!fanOpen && fanWin) fanWin.setHidden_(true); });
   });
 }
 
@@ -1486,12 +1593,12 @@ function activateFanSlot(idx) {
   if (!it) { closeFan(); return; }
   haptic(1);
   closeFan();
-  if (it.isMore) after(0.14, openGrid);
-  else if (it.entry) after(0.12, () => openAppInWindow(it.entry.bid));
+  if (it.isMore) after(0.13, openGrid);
+  else if (it.entry) after(0.10, () => openAppInWindow(it.entry.bid));
 }
 
 function hitTestFan(ix, iy) {
-  let best = -1, bestDist = 48;
+  let best = -1, bestDist = 46;
   for (let i = 0; i < fanItems.length; i++) {
     const [cx, cy] = fanItems[i].center;
     const d = Math.hypot(ix - cx, iy - cy);
@@ -1499,9 +1606,9 @@ function hitTestFan(ix, iy) {
   }
   if (best >= 0) return best;
 
-  const fScale = fanScale(orientation());
+  const fScale = fanScale(fanOrient);
   const distFromAnchor = Math.hypot(ix - fanAnchor[0], iy - fanAnchor[1]);
-  if (distFromAnchor >= Math.round(145 * fScale) && distFromAnchor <= Math.round(285 * fScale)) {
+  if (distFromAnchor >= Math.round(132 * fScale) && distFromAnchor <= Math.round(265 * fScale)) {
     const deg = Math.atan2(iy - fanAnchor[1], ix - fanAnchor[0]) * 180 / Math.PI;
     let bestAngDiff = 14;
     for (let i = 0; i < fanItems.length; i++) {
@@ -1517,7 +1624,7 @@ function hitTestFan(ix, iy) {
 }
 
 // ============================================================
-// 4-Column App Icon Grid ("更多应用" 清爽宫格抽屉 + 弹簧动效)
+// 4/6-Column App Icon Grid ("更多应用")
 // ============================================================
 let GridHandlerCls = null;
 let gridBgWin = null, gridWin = null, gridCard = null, gridScroll = null, gridContent = null;
@@ -1540,12 +1647,12 @@ function ensureGridUI(scene) {
   GridHandlerCls = newClass("FWGridLauncherHandler", "UIView", {
     "fw_gridClose:": ["v24@0:8@16", () => closeGrid()],
     "fw_gridSplit:": ["v24@0:8@16", () => { closeGrid(); after(0.1, arrangeSplitView); }],
-    "fw_gridCloseAll:": ["v24@0:8@16", () => { closeGrid(); after(0.1, closeAllWindows); }],
+    "fw_gridCloseAll:": ["v24@0:8@16", () => { closeGrid(); after(0.1, () => closeAllWindows(false)); }],
     "fw_gridPick:": ["v24@0:8@16", (self, orig, btn) => {
       const idx = Number(btn.tag()) - 5000;
       const item = appEntries[idx];
       closeGrid();
-      if (item) { haptic(1); after(0.12, () => openAppInWindow(item.bid)); }
+      if (item) { haptic(1); after(0.10, () => openAppInWindow(item.bid)); }
     }]
   });
 
@@ -1558,6 +1665,7 @@ function ensureGridUI(scene) {
   gridBgWin.setHidden_(true);
 
   gridCard = GridHandlerCls.alloc().initWithFrame_([0, 0, gridW, gridH]);
+  gridCard.setBackgroundColor_(adaptiveSurface(0.95));
   gridBgWin.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(gridCard, "fw_gridClose:"));
 
   gridWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
@@ -1568,14 +1676,9 @@ function ensureGridUI(scene) {
   gridWin.layer().setCornerRadius_(28);
   if (gridWin.layer().respondsToSelector_("setCornerCurve:")) gridWin.layer().setCornerCurve_("continuous");
   gridWin.layer().setBorderWidth_(0.8);
-  gridWin.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
+  gridWin.layer().setBorderColor_(rgba(1, 1, 1, 0.26).CGColor());
   gridWin.addSubview_(gridCard);
   gridWin.setHidden_(true);
-
-  const blur = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
-  blur.setFrame_([0, 0, gridW, gridH]);
-  blur.setAutoresizingMask_(18);
-  gridCard.addSubview_(blur);
 
   const header = cls("UIView").alloc().initWithFrame_([0, 0, gridW, 56]);
   header.setAutoresizingMask_(2);
@@ -1690,7 +1793,7 @@ function populateGridIcons() {
 }
 
 function gridRect(shown, o) {
-  const [W, H] = screenSize();
+  const [W, H] = screenSizeFor(o);
   const ins = safeInsets(o);
   if (o >= 3) {
     gridW = Math.min(540, W - ins.left - ins.right - 20);
@@ -1712,9 +1815,9 @@ function openGrid() {
   ensureGridUI(scene);
   if (!gridWin) return;
 
-  refreshAppList();
+  refreshAppList(true); // refresh running-app dots when opening full grid
   gridOrient = orientation();
-  const [W, H] = screenSize();
+  const [W, H] = screenSizeFor(gridOrient);
 
   safe("openGrid", () => {
     if (!scene.isEqual_(gridWin.windowScene())) {
@@ -1723,7 +1826,7 @@ function openGrid() {
     }
     gridBgWin.setFrame_(toFixedRect([0, 0, W, H], gridOrient));
     gridBgWin.setHidden_(false);
-    fadeLayer(gridBgWin, 0.0, 1.0, 0.20);
+    fadeLayer(gridBgWin, 0.0, 1.0, 0.18);
 
     const hiddenF = gridRect(false, gridOrient);
     const shownF = gridRect(true, gridOrient);
@@ -1733,12 +1836,12 @@ function openGrid() {
     gridWin.setHidden_(false);
     gridOpen = true;
 
-    fadeLayer(gridWin, 0.0, 1.0, 0.20);
+    fadeLayer(gridWin, 0.0, 1.0, 0.18);
     springMoveCenter(
       gridWin,
       [hiddenF[0] + hiddenF[2] / 2, hiddenF[1] + hiddenF[3] / 2],
       [shownF[0] + shownF[2] / 2, shownF[1] + shownF[3] / 2],
-      20, 310
+      20, 320
     );
   });
 }
@@ -1747,11 +1850,11 @@ function closeGrid() {
   if (!gridOpen) return;
   gridOpen = false;
   safe("closeGrid", () => {
-    fadeLayer(gridBgWin, 1.0, 0.0, 0.18);
-    fadeLayer(gridWin, 1.0, 0.0, 0.18);
+    fadeLayer(gridBgWin, 1.0, 0.0, 0.16);
+    fadeLayer(gridWin, 1.0, 0.0, 0.16);
     const l = gridWin.layer();
-    if (l) l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.90, 0.18), "fw_gclose");
-    after(0.20, () => {
+    if (l) l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.92, 0.16), "fw_gclose");
+    after(0.18, () => {
       if (!gridOpen) {
         if (gridBgWin) gridBgWin.setHidden_(true);
         if (gridWin) gridWin.setHidden_(true);
@@ -1761,17 +1864,17 @@ function closeGrid() {
 }
 
 // ============================================================
-// Flyme Corner Diagonal Swipe Gesture (Press-Slide-Release + Tap)
+// Flyme Corner Diagonal Swipe Gesture (O(1) Pre-Check, Zero Lag)
 // ============================================================
-let GestureCls = null, gestureDelegate = null, sysGestures = [], hintWin = null;
-let dragSide = 1;
+let GestureCls = null, gestureDelegate = null, sysGestures = [], hintWin = null, hintContent = null;
+let dragSide = 1, dragOrient = 1;
 
-function fingerInInterface(g) {
+// Uses cached fanOrient during 120Hz finger drag -> ZERO FBScene queries while sliding!
+function fingerInFanInterface(g) {
   const s = cls("UIScreen").mainScreen();
   const v = g.view();
-  const o = orientation();
   const fixedPt = v.convertPoint_toCoordinateSpace_(g.locationInView_(v), s.fixedCoordinateSpace());
-  return fixedPointToInterface(fixedPt, o);
+  return fixedPointToInterface(fixedPt, fanOrient);
 }
 
 function setupCornerGesture() {
@@ -1785,12 +1888,9 @@ function setupCornerGesture() {
           const v = g.view();
           if (!v || !s) return false;
 
-          // Ultra-fast O(1) corner pre-check in upright coordinates!
-          // 98% of normal screen touches (gaming controls, scrolling, typing) exit here in microseconds
-          // WITHOUT touching FBScene / orientation() at all -> zero lag & zero battery overhead!
-          const hotW = numPref("hotzone", 76);
-          const hotH = Math.max(98, hotW + 26);
-          const maxEdge = Math.max(hotW, hotH);
+          // Ultra-fast O(1) corner pre-check: 98% of touches exit immediately with 0 scene queries!
+          const baseHot = numPref("hotzone", 80);
+          const maxEdge = Math.max(112, baseHot + 28);
           const [UW, UH] = uprightSize();
           const fixedPt = v.convertPoint_toCoordinateSpace_(g.locationInView_(v), s.fixedCoordinateSpace());
           const fx = Number(fixedPt[0]), fy = Number(fixedPt[1]);
@@ -1798,10 +1898,18 @@ function setupCornerGesture() {
           const nearTB = fy <= maxEdge || fy >= UH - maxEdge;
           if (!nearLR || !nearTB) return false;
 
-          // Finger really started in one of the 4 physical corners -> check live orientation now
           const o = orientation();
           const [W, H] = o >= 3 ? [UH, UW] : [UW, UH];
           const [x, y] = fixedPointToInterface(fixedPt, o);
+          // Widen corner hotzone slightly in landscape to account for Dynamic Island / curved bezel reach
+          const hotW = o >= 3 ? Math.max(baseHot, 108) : baseHot;
+          const hotH = o >= 3 ? Math.max(baseHot + 16, 104) : Math.max(96, baseHot + 20);
+
+          // If orientation changed (e.g. game forced landscape without device tilt), sync hint bar immediately!
+          if (o !== lastTrackedOrient) {
+            lastTrackedOrient = o;
+            after(0.05, () => { if (active && !isScreenLocked()) updateEdgeHint(); });
+          }
 
           const corner = strPref("corner", "右下角");
           const allowRight = corner === "右下角" || corner === "左右下角";
@@ -1813,10 +1921,10 @@ function setupCornerGesture() {
 
           const [vx, vy] = fixedVecToInterface(g.velocityInView_(v), o);
           const ax = Math.abs(vx), ay = Math.abs(vy);
-          if (vy >= -60) return false;
-          if (ax < ay * 0.25 || ay < ax * 0.25) return false;
-          if (inRight && vx < -60) { dragSide = 1; return true; }
-          if (inLeft && vx > 60) { dragSide = 0; return true; }
+          if (vy >= -52) return false;
+          if (ax < ay * 0.22 || ay < ax * 0.22) return false;
+          if (inRight && vx < -52) { dragSide = 1; dragOrient = o; return true; }
+          if (inLeft && vx > 52) { dragSide = 0; dragOrient = o; return true; }
           return false;
         }) === true;
       }],
@@ -1824,21 +1932,21 @@ function setupCornerGesture() {
         const st = Number(g.state());
         if (st === 1) {
           haptic(1);
-          openFan(dragSide);
+          openFan(dragSide, dragOrient);
         } else if (st === 2 && fanOpen) {
           safe("fanMove", () => {
-            const [fx, fy] = fingerInInterface(g);
+            const [fx, fy] = fingerInFanInterface(g);
             highlightFanSlot(hitTestFan(fx, fy));
           });
         } else if ((st === 3 || st === 4) && fanOpen) {
           safe("fanEnd", () => {
-            const [fx, fy] = fingerInInterface(g);
+            const [fx, fy] = fingerInFanInterface(g);
             const hit = hitTestFan(fx, fy);
             if (hit >= 0) {
               activateFanSlot(fanItems[hit].idx);
             } else {
               const distFromCorner = Math.hypot(fx - fanAnchor[0], fy - fanAnchor[1]);
-              if (distFromCorner < 62) closeFan();
+              if (distFromCorner < 58) closeFan();
               else { highlightFanSlot(-1); updateFanPill("轻点图标打开小窗", true); }
             }
           });
@@ -1853,7 +1961,6 @@ function setupCornerGesture() {
       }],
       "fw_orientChanged:": ["v24@0:8@16", () => {
         if (!active || !boolPref("showHint", true)) return;
-        // Delay slightly so foreground game scene finishes updating its interfaceOrientation
         after(0.45, () => {
           if (!active || isScreenLocked()) return;
           const o = orientation();
@@ -1881,22 +1988,36 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      // Pure event-driven orientation observer for edge hint (ZERO periodic polling!)
       safe("orientObs", () => {
-        if (boolPref("showHint", true)) {
-          const dev = cls("UIDevice").currentDevice();
-          if (dev && !dev.isGeneratingDeviceOrientationNotifications()) dev.beginGeneratingDeviceOrientationNotifications();
-        }
+        const dev = cls("UIDevice").currentDevice();
+        if (dev && !dev.isGeneratingDeviceOrientationNotifications()) dev.beginGeneratingDeviceOrientationNotifications();
         const nc = cls("NSNotificationCenter").defaultCenter();
-        if (nc) nc.addObserver_selector_name_object_(gestureDelegate, "fw_orientChanged:", "UIDeviceOrientationDidChangeNotification", null);
+        if (nc) {
+          nc.addObserver_selector_name_object_(gestureDelegate, "fw_orientChanged:", "UIDeviceOrientationDidChangeNotification", null);
+          nc.addObserver_selector_name_object_(gestureDelegate, "fw_orientChanged:", "UIApplicationDidChangeStatusBarOrientationNotification", null);
+        }
       });
-      log("魅族自由小窗 v1.2.2 已就绪（零空转低功耗）");
+      // Hook SpringBoard orientation change (event-only, 0 polling!) so forced-landscape games rotate hint bar immediately
+      hook("SpringBoard", "activeInterfaceOrientationDidChangeToOrientation:willAnimateWithDuration:fromOrientation:", (self, orig, toO, dur, fromO) => {
+        orig();
+        if (active && !isScreenLocked()) {
+          after(0.3, () => {
+            if (!active || isScreenLocked()) return;
+            const o = orientation();
+            if (o !== lastTrackedOrient) {
+              lastTrackedOrient = o;
+              if (fanOpen) closeFan();
+              if (gridOpen) closeGrid();
+              updateEdgeHint();
+            }
+          });
+        }
+      });
+      log("魅族自由小窗 v1.3.0 极速丝滑版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
 }
-
-let hintContent = null;
 
 function updateEdgeHint() {
   if (typeof newClass !== "function") return;
@@ -1911,11 +2032,16 @@ function updateEdgeHint() {
   safe("placeHint", () => {
     const o = orientation();
     lastTrackedOrient = o;
-    const [W, H] = screenSize();
+    const [W, H] = screenSizeFor(o);
     const isLeft = strPref("corner", "右下角") === "左下角";
-    const hw = 14, hh = o >= 3 ? 44 : 52;
+    const hw = 14, hh = o >= 3 ? 42 : 48;
+    const bottomOff = numPref("hintBottomOffset", 68);
     const x = isLeft ? 0 : W - hw;
-    const y = o >= 3 ? Math.round(H - 84) : Math.round(H - 125);
+    // Lower closer to true bottom-right corner (and proportional in landscape)
+    const y = o >= 3
+      ? Math.max(24, Math.min(H - hh - 10, Math.round(H - Math.min(bottomOff, 56) - hh / 2)))
+      : Math.max(80, Math.min(H - hh - 16, Math.round(H - bottomOff - hh / 2)));
+
     if (!hintWin) {
       hintWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
       hintWin.setWindowLevel_(1099);
@@ -1926,12 +2052,12 @@ function updateEdgeHint() {
       hintContent.setBackgroundColor_(color("clearColor"));
       hintWin.addSubview_(hintContent);
 
-      const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 9, 3.5, hh - 18]);
+      const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 8, 3.5, hh - 16]);
       bar.setTag_(7788);
-      bar.setBackgroundColor_(rgba(1, 1, 1, 0.42));
+      bar.setBackgroundColor_(rgba(1, 1, 1, 0.44));
       bar.layer().setCornerRadius_(1.75);
       bar.layer().setBorderWidth_(0.5);
-      bar.layer().setBorderColor_(rgba(0, 0, 0, 0.2).CGColor());
+      bar.layer().setBorderColor_(rgba(0, 0, 0, 0.22).CGColor());
       hintContent.addSubview_(bar);
 
       hintWin.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(gestureDelegate, "fw_hintTap:"));
@@ -1939,14 +2065,12 @@ function updateEdgeHint() {
     hintWin.setFrame_(toFixedRect([x, y, hw, hh], o));
     orientContainer(hintContent, hw, hh, o);
     const pill = hintContent.viewWithTag_(7788);
-    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 9, 3.5, hh - 18]);
+    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 8, 3.5, hh - 16]);
     hintWin.setHidden_(false);
   });
 }
 
-// Event-driven screen lock handler:
-//  - Hides overlays while locked;
-//  - Auto-closes forgotten idle floating windows/bubbles after configured delay so they never drain battery overnight!
+// Event-driven lock handler (hides overlays & cleans up forgotten idle windows after timeout)
 let lockSeq = 0;
 function handleLockState() {
   if (!active) return;
@@ -1970,7 +2094,6 @@ function handleLockState() {
       }
     }
   } else {
-    // Unlocked: refresh hint bar once if enabled
     after(0.4, () => {
       if (!active || isScreenLocked()) return;
       updateEdgeHint();
@@ -1991,9 +2114,15 @@ function applyAll() {
   ensureMWHooks();
 }
 
-after(1.5, () => { if (active) applyAll(); });
+after(1.5, () => {
+  if (!active) return;
+  applyAll();
+  // Warm up cached app list + top-5 fan icons once in background so first swipe has 0ms lag!
+  after(1.2, () => { if (active) refreshAppList(true); });
+});
 
 onPrefs(() => {
+  appListBuiltAt = 0; // force re-sort if user changed pinnedApps
   if (!active) return;
   if (!isScreenLocked()) updateEdgeHint();
   for (const w of getMWWindows()) dressMWWindow(w, false);

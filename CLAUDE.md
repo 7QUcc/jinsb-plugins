@@ -22,6 +22,20 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-01 魅族自由小窗 v1.3.0 极速丝滑版 + 彻底修复横屏游戏旋转 + 下移右下角位置
+- **小晨的反馈**：
+  - 引导位置和扇形不够贴最右下角，希望往下移一点；
+  - 用着有点卡卡的；
+  - 横屏打游戏时仍未跟着旋转、划不到。
+- **彻底根治**：
+  1. **下移更贴底角**：引导条默认距底 68pt（可滑块自由调 36–180pt），扇形圆心沉进最底角、半径收紧至 168/100pt 更顺单手拇指。
+  2. **根治卡顿 4 件套**：
+     - 取消小窗顶栏、贴边气泡、扇形底盘的实时 `UIVisualEffectView` 离屏高斯模糊，改轻量深浅自适应半透明材质；
+     - 顶栏拖动改为 SpringBoard 本地 `fw_localPan:`（不再每帧跨进程往返 jinsb）；
+     - 底角缩放改为纯 GPU `transform` 120Hz 实时预览，松手一次性 `setFrame_ + layoutSubviews()`（彻底消除拖动中每秒 120 次跨进程和磁盘 plist 读取）；
+     - 应用列表缓存 5 分钟 + 启动预热前 5 个扇形图标 + 扇形拖动使用缓存 `fanOrient`（0 延迟弹出、0 滑动查询）。
+  3. **横屏游戏方向彻底修通**：改用 iOS 27 实测有效的 `SBSceneManagerCoordinator.mainDisplaySceneManager().externalForegroundApplicationSceneHandles()` + `FBSDisplayLayoutMonitor` + `UIDevice`（不依赖可能为空的 `_accessibilityFrontMostApplication`），横屏自动加宽底角热区至 108pt，且增加 SpringBoard 方向变化 hook + 方向诊断日志。
+
 ### 2027-01-01 低功耗专项优化：魅族自由小窗 v1.2.2 + jinsb 后台保活 v1.1.0
 - **小晨的反馈与拍板**：
   - 反馈开启插件后掉电加快，拍板专门优化「魅族自由小窗」和「jinsb 后台保活」（不动智能低电量省电）。
