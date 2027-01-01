@@ -1,7 +1,7 @@
 {
  "id": "com.xiaochen.flymewindow",
- "name": "魅族自由小窗",
- "version": "1.4.3",
+ "name": "ArcWin",
+ "version": "1.4.4",
  "author": "xiaochen",
  "description": "关闭静音省电 & 横屏全适配版：彻底修复关闭抖音/视频小窗后后台继续发声耗电 + 横屏游戏小窗与气泡自动跟转正屏 + 魅族 4+1 扇形菜单 + 全边框 120Hz 自由缩放拉大全屏。",
  "section": "Multitasking",
@@ -31,7 +31,7 @@
   },
   {
    "key": "hintBottomOffset",
-   "title": "引导小细条距底部高度（越小越靠最右下角）",
+   "title": "边缘细条距底高度",
    "kind": "slider",
    "default": 68,
    "min": 36,
@@ -40,7 +40,7 @@
   },
   {
    "key": "hotzone",
-   "title": "角落斜划热区范围（越大越易触发）",
+   "title": "角落斜划热区",
    "kind": "slider",
    "default": 80,
    "min": 45,
@@ -90,7 +90,7 @@
   },
   {
    "key": "lockCloseMinutes",
-   "title": "锁屏后自动清理延迟（分钟）",
+   "title": "锁屏清理延迟 (分)",
    "kind": "slider",
    "default": 3,
    "min": 1,

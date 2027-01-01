@@ -1,7 +1,7 @@
 {
  "id": "com.xiaochen.classicanims",
- "name": "经典 iOS 18 动画",
- "version": "1.2.1",
+ "name": "Velvet",
+ "version": "1.2.2",
  "author": "xiaochen",
  "description": "丝滑打断精调版：修复部分居中缩放小组件打开异常 + 优雅轻快打开与舒缓关闭（独立双滑块）+ App 与小组件连续打断不吞点击 + 经典壁纸缩放（零后台耗电，实时生效）。",
  "section": "SpringBoard",

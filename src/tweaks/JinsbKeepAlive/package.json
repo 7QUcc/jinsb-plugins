@@ -1,7 +1,7 @@
 {
   "id": "com.xiaochen.jinsbkeepalive",
-  "name": "jinsb 后台保活",
-  "version": "1.1.0",
+  "name": "StayCore",
+  "version": "1.1.1",
   "author": "xiaochen",
   "section": "System",
   "description": "锁屏自动休眠省电版：防多任务划掉误杀 + 亮屏防冻结保活 + 锁屏自动释放锁让手机深度休眠 + 解锁自动恢复。",
@@ -32,7 +32,7 @@
     },
     {
       "key": "checkInterval",
-      "title": "亮屏巡检间隔（秒，越大越省电）",
+      "title": "亮屏巡检间隔 (秒)",
       "kind": "slider",
       "default": 45,
       "min": 15,

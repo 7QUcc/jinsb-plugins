@@ -1,7 +1,7 @@
 {
  "id": "com.xiaochen.smartpowersaver",
- "name": "智能低电量省电",
- "version": "1.0.0",
+ "name": "EcoSleep",
+ "version": "1.0.1",
  "author": "xiaochen",
  "description": "锁屏自动开启系统低电量模式降频省电、解锁恢复流畅；支持低电量自动开与插电自动关。",
  "section": "Battery",
@@ -20,7 +20,7 @@
   },
   {
    "key": "lockDelay",
-   "title": "锁屏后延迟开启时间（秒）",
+   "title": "锁屏延迟 (秒)",
    "kind": "slider",
    "default": 5,
    "min": 0,
@@ -35,7 +35,7 @@
   },
   {
    "key": "lowBatteryThreshold",
-   "title": "低电量自动触发阈值（%）",
+   "title": "低电量阈值 (%)",
    "kind": "slider",
    "default": 30,
    "min": 10,
