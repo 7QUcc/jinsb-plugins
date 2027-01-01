@@ -1,11 +1,9 @@
-// FlymeWindow v1.4.0 (魅族自由小窗 - 全边框自由缩放版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
-// Performance & Feel Overhaul:
-//  1. Lower, tighter bottom-corner ergonomics: edge hint bar defaults near true bottom-right (configurable slider),
-//     and the Fan Dock sits lower & snugger to the corner for effortless one-thumb reach.
-//  2. ZERO real-time backdrop blur on moving/overlay surfaces (title bar, edge bubbles, fan disc) -> eliminates GPU stalls in games.
-//  3. Native SpringBoard-local 120Hz window dragging on our custom top bar (bypasses MilkyWay cross-process pan RPC).
-//  4. Pure GPU transform live-preview for bottom-left & bottom-right corner resizing (0 cross-process layoutSubviews / 0 disk reads while dragging; commits final frame once on release!).
-//  5. Cached app list & pre-warmed top-5 icons (0ms fan open latency) + cached orientation during drag (0 FBScene scans at 120Hz).
+// FlymeWindow v1.4.1 (魅族自由小窗 - 崩溃修复 & 全边框自由缩放版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// Performance & Stability Overhaul:
+//  1. Zero raw CGColorRef / CALayer.setBorderColor: calls (prevents JSC GC dangling-pointer SpringBoard crashes).
+//  2. Lower, tighter bottom-corner ergonomics + full U-shape border resizing (L/R/B/BL/BR) at 120Hz GPU transform.
+//  3. ZERO real-time backdrop blur on moving/overlay surfaces -> eliminates GPU stalls in games.
+//  4. Native SpringBoard-local 120Hz window dragging + cached app list & pre-warmed icons.
 
 const TAG = 0x4657494E;
 const DRESS_TAG = 884210;
@@ -14,6 +12,10 @@ const BR_RESIZE_TAG = 884212;
 const L_RESIZE_TAG = 884213;
 const R_RESIZE_TAG = 884214;
 const B_RESIZE_TAG = 884215;
+const GLOW_TOP_TAG = 884221;
+const GLOW_BOT_TAG = 884222;
+const GLOW_LEFT_TAG = 884223;
+const GLOW_RIGHT_TAG = 884224;
 const FULLSCREEN_THRESHOLD = 0.86;
 
 let active = true;
@@ -792,6 +794,25 @@ function makeTopIconButton(frame, symNames, tintCol, bgCol, target, action) {
   return b;
 }
 
+function makeContrastPill(frame, tag, mask) {
+  const wrap = cls("UIView").alloc().initWithFrame_(frame);
+  wrap.setBackgroundColor_(rgba(0, 0, 0, 0.24));
+  wrap.layer().setCornerRadius_(Math.min(frame[2], frame[3]) / 2);
+  if (mask) wrap.setAutoresizingMask_(mask);
+  wrap.setUserInteractionEnabled_(false);
+
+  const iw = Math.max(1.5, frame[2] - 1.5);
+  const ih = Math.max(1.5, frame[3] - 1.5);
+  const inner = cls("UIView").alloc().initWithFrame_([0.75, 0.75, iw, ih]);
+  if (tag) inner.setTag_(tag);
+  inner.setBackgroundColor_(rgba(1, 1, 1, 0.72));
+  inner.layer().setCornerRadius_(Math.min(iw, ih) / 2);
+  inner.setAutoresizingMask_(18);
+  inner.setUserInteractionEnabled_(false);
+  wrap.addSubview_(inner);
+  return wrap;
+}
+
 function makeCornerHandle(wBounds, isRight, target) {
   const W = Number(wBounds[2]) || 240, H = Number(wBounds[3]) || 420;
   const hs = 38;
@@ -802,25 +823,8 @@ function makeCornerHandle(wBounds, isRight, target) {
   h.setBackgroundColor_(color("clearColor"));
   h.setAutoresizingMask_(isRight ? (1 | 8) : (4 | 8));
 
-  const barCol = rgba(1, 1, 1, 0.52);
-  const borderCol = rgba(0, 0, 0, 0.22).CGColor();
-  const hBar = cls("UIView").alloc().initWithFrame_(isRight ? [hs - 19, hs - 6.5, 14, 3.5] : [5, hs - 6.5, 14, 3.5]);
-  hBar.setTag_(901);
-  hBar.setBackgroundColor_(barCol);
-  hBar.layer().setCornerRadius_(1.75);
-  hBar.layer().setBorderWidth_(0.4);
-  hBar.layer().setBorderColor_(borderCol);
-  hBar.setUserInteractionEnabled_(false);
-  h.addSubview_(hBar);
-
-  const vBar = cls("UIView").alloc().initWithFrame_(isRight ? [hs - 6.5, hs - 19, 3.5, 14] : [3, hs - 19, 3.5, 14]);
-  vBar.setTag_(902);
-  vBar.setBackgroundColor_(barCol);
-  vBar.layer().setCornerRadius_(1.75);
-  vBar.layer().setBorderWidth_(0.4);
-  vBar.layer().setBorderColor_(borderCol);
-  vBar.setUserInteractionEnabled_(false);
-  h.addSubview_(vBar);
+  h.addSubview_(makeContrastPill(isRight ? [hs - 20, hs - 7, 15, 4.5] : [5, hs - 7, 15, 4.5], 901, 0));
+  h.addSubview_(makeContrastPill(isRight ? [hs - 7, hs - 20, 4.5, 15] : [2.5, hs - 20, 4.5, 15], 902, 0));
 
   const pan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(target, isRight ? "fw_resizeBR:" : "fw_resizeBL:");
   pan.setMaximumNumberOfTouches_(1);
@@ -862,15 +866,7 @@ function makeEdgeHandles(wBounds, titleH, target) {
   botEdge.setAutoresizingMask_(2 | 8); // FlexibleWidth | FlexibleTopMargin
 
   const pillW = Math.min(44, Math.max(24, Math.round(midW * 0.35)));
-  const bBar = cls("UIView").alloc().initWithFrame_([Math.round((midW - pillW) / 2), botH - 6.5, pillW, 3.5]);
-  bBar.setTag_(903);
-  bBar.setBackgroundColor_(rgba(1, 1, 1, 0.48));
-  bBar.layer().setCornerRadius_(1.75);
-  bBar.layer().setBorderWidth_(0.4);
-  bBar.layer().setBorderColor_(rgba(0, 0, 0, 0.20).CGColor());
-  bBar.setAutoresizingMask_(1 | 4); // stays centered horizontally
-  bBar.setUserInteractionEnabled_(false);
-  botEdge.addSubview_(bBar);
+  botEdge.addSubview_(makeContrastPill([Math.round((midW - pillW) / 2), botH - 7, pillW, 4.5], 903, 1 | 4));
 
   const bPan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(target, "fw_resizeB:");
   bPan.setMaximumNumberOfTouches_(1);
@@ -879,20 +875,40 @@ function makeEdgeHandles(wBounds, titleH, target) {
   return [leftEdge, rightEdge, botEdge];
 }
 
+// Pure UIView edge glow strips (100% ObjC UIColor, NEVER touches CALayer.setBorderColor:!)
+function makeGlowBorders(wBounds) {
+  const W = Number(wBounds[2]) || 240, H = Number(wBounds[3]) || 420;
+  const t = 3;
+  const specs = [
+    [GLOW_TOP_TAG, [0, 0, W, t], 2 | 32],
+    [GLOW_BOT_TAG, [0, H - t, W, t], 2 | 8],
+    [GLOW_LEFT_TAG, [0, 0, t, H], 4 | 16],
+    [GLOW_RIGHT_TAG, [W - t, 0, t, H], 1 | 16]
+  ];
+  return specs.map(([tag, frame, mask]) => {
+    const v = cls("UIView").alloc().initWithFrame_(frame);
+    v.setTag_(tag);
+    v.setAutoresizingMask_(mask);
+    v.setBackgroundColor_(rgba(0.32, 0.70, 1.0, 0.80));
+    v.setAlpha_(0);
+    v.setUserInteractionEnabled_(false);
+    return v;
+  });
+}
+
 function setBorderHighlight(mw, mode) {
-  // mode: 0 = normal, 1 = actively resizing (soft glow), 2 = ready for fullscreen (bright blue glow)
+  // mode: 0 = normal, 1 = actively resizing (soft blue glow), 2 = ready for fullscreen (bright blue glow)
   safe("glow", () => {
-    const l = mw.layer();
-    if (!l) return;
-    if (mode === 2) {
-      l.setBorderWidth_(2.5);
-      l.setBorderColor_(rgba(0.20, 0.58, 1.0, 0.98).CGColor());
-    } else if (mode === 1) {
-      l.setBorderWidth_(1.8);
-      l.setBorderColor_(rgba(0.35, 0.70, 1.0, 0.72).CGColor());
-    } else {
-      l.setBorderWidth_(1.0);
-      l.setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
+    const col = mode === 2 ? rgba(0.16, 0.56, 1.0, 1.0) : rgba(0.32, 0.70, 1.0, 0.80);
+    const alpha = mode === 0 ? 0 : 1;
+    for (const tid of [GLOW_TOP_TAG, GLOW_BOT_TAG, GLOW_LEFT_TAG, GLOW_RIGHT_TAG]) {
+      const strip = mw.viewWithTag_(tid);
+      if (!strip) continue;
+      if (alpha > 0) {
+        strip.setBackgroundColor_(col);
+        mw.bringSubviewToFront_(strip);
+      }
+      strip.setAlpha_(alpha);
     }
   });
 }
@@ -1025,8 +1041,8 @@ function handleBorderResize(g, edgeMode) {
     rs.lastF = [newX, newY, newW, newH];
 
     // Pure GPU affine transform preview -> zero cross-process RPC, zero disk reads, 120Hz smooth!
-    const sx = newW / rs.startF[2];
-    const sy = newH / rs.startF[3];
+    const sx = newW / Math.max(1, rs.startF[2]);
+    const sy = newH / Math.max(1, rs.startF[3]);
     const oldCx = rs.startF[0] + rs.startF[2] / 2;
     const oldCy = rs.startF[1] + rs.startF[3] / 2;
     const newCx = newX + newW / 2;
@@ -1044,7 +1060,7 @@ function handleBorderResize(g, edgeMode) {
     resizeState = null;
     for (const tid of [901, 902, 903]) {
       const ind = handle.viewWithTag_(tid);
-      if (ind) ind.setBackgroundColor_(rgba(1, 1, 1, 0.50));
+      if (ind) ind.setBackgroundColor_(rgba(1, 1, 1, 0.72));
     }
     setBorderHighlight(mw, 0);
 
@@ -1132,8 +1148,7 @@ function dressMWWindow(w, animateEntrance) {
     if (layer) {
       layer.setCornerRadius_(22);
       if (layer.respondsToSelector_("setCornerCurve:")) layer.setCornerCurve_("continuous");
-      layer.setBorderWidth_(1.0);
-      layer.setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
+      layer.setBorderWidth_(0.8);
     }
 
     const bar = w.titleBar();
@@ -1229,6 +1244,9 @@ function dressMWWindow(w, animateEntrance) {
     if (!w.viewWithTag_(BR_RESIZE_TAG)) {
       const wb = w.bounds();
       const bhNow = bar ? (Number(bar.bounds()[3]) || 24) : 24;
+      for (const glowView of makeGlowBorders(wb)) {
+        w.addSubview_(glowView);
+      }
       for (const edgeView of makeEdgeHandles(wb, bhNow, winCtrl)) {
         w.addSubview_(edgeView);
       }
@@ -1371,8 +1389,6 @@ function dockToBubble(mw, preferredSide) {
     box.setClipsToBounds_(true);
     box.layer().setCornerRadius_(16);
     if (box.layer().respondsToSelector_("setCornerCurve:")) box.layer().setCornerCurve_("continuous");
-    box.layer().setBorderWidth_(1.1);
-    box.layer().setBorderColor_(rgba(1, 1, 1, 0.34).CGColor());
 
     const img = getAppIcon(bid);
     if (img) {
@@ -1571,23 +1587,19 @@ function ensureFanUI(scene) {
   fanRoot.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(fanHandler, "fw_fanBgTap:"));
   fanWin.addSubview_(fanRoot);
 
-  // Lightweight adaptive translucent quarter-circle disc (NO heavy blur pass!)
+  // Lightweight adaptive translucent quarter-circle disc (NO heavy blur pass, NO CGColor border!)
   const d = FAN_BG_RADIUS * 2;
   fanDisc = cls("UIView").alloc().initWithFrame_([0, 0, d, d]);
-  fanDisc.setBackgroundColor_(adaptiveSurface(0.88));
+  fanDisc.setBackgroundColor_(adaptiveSurface(0.90));
   fanDisc.setClipsToBounds_(true);
   fanDisc.layer().setCornerRadius_(FAN_BG_RADIUS);
-  fanDisc.layer().setBorderWidth_(1.0);
-  fanDisc.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
   fanDisc.setUserInteractionEnabled_(false);
   fanRoot.addSubview_(fanDisc);
 
   fanPill = cls("UIView").alloc().initWithFrame_([0, 0, 144, 30]);
-  fanPill.setBackgroundColor_(adaptiveSurface(0.92));
+  fanPill.setBackgroundColor_(adaptiveSurface(0.94));
   fanPill.setClipsToBounds_(true);
   fanPill.layer().setCornerRadius_(15);
-  fanPill.layer().setBorderWidth_(0.8);
-  fanPill.layer().setBorderColor_(rgba(1, 1, 1, 0.26).CGColor());
   fanPill.setUserInteractionEnabled_(false);
   fanPillLbl = cls("UILabel").alloc().initWithFrame_([10, 0, 124, 30]);
   fanPillLbl.setTextAlignment_(1);
@@ -1605,44 +1617,59 @@ function clearFanItemViews() {
 
 function buildFanItemButton(slotIdx, entry, isMore, targetCenter) {
   const s = FAN_ICON_SIZE;
+  const ring = 2;
+  const innerS = s - ring * 2;
   const b = cls("UIButton").buttonWithType_(0);
   b.setTag_(2000 + slotIdx);
   b.setBounds_([0, 0, s, s]);
   b.setCenter_(targetCenter);
   b.setClipsToBounds_(true);
   b.layer().setCornerRadius_(s / 2);
-  b.layer().setBorderWidth_(1.4);
-  b.layer().setBorderColor_(rgba(1, 1, 1, 0.38).CGColor());
+  // Pure UIView background ring (switches smoothly to bright blue on selection without CGColor!)
+  b.setBackgroundColor_(rgba(1, 1, 1, 0.44));
   b.addTarget_action_forControlEvents_(fanHandler, "fw_fanSlotTap:", 64);
 
   if (isMore) {
-    b.setBackgroundColor_(rgba(0.16, 0.48, 0.98, 0.92));
+    const circle = cls("UIView").alloc().initWithFrame_([ring, ring, innerS, innerS]);
+    circle.setBackgroundColor_(rgba(0.16, 0.48, 0.98, 0.96));
+    circle.setClipsToBounds_(true);
+    circle.layer().setCornerRadius_(innerS / 2);
+    circle.setUserInteractionEnabled_(false);
     const sym = makeSymbolImage(["square.grid.2x2.fill", "ellipsis"], 19, 6);
     if (sym) {
-      b.setImage_forState_(sym, 0);
-      b.setTintColor_(color("whiteColor"));
+      const iv = cls("UIImageView").alloc().initWithFrame_([12, 12, innerS - 24, innerS - 24]);
+      iv.setImage_(sym);
+      iv.setTintColor_(color("whiteColor"));
+      iv.setContentMode_(1);
+      iv.setUserInteractionEnabled_(false);
+      circle.addSubview_(iv);
     } else {
-      const lbl = cls("UILabel").alloc().initWithFrame_([0, 0, s, s]);
+      const lbl = cls("UILabel").alloc().initWithFrame_([0, 0, innerS, innerS]);
       lbl.setText_("更多");
       lbl.setTextAlignment_(1);
       lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(13));
       lbl.setTextColor_(color("whiteColor"));
       lbl.setUserInteractionEnabled_(false);
-      b.addSubview_(lbl);
+      circle.addSubview_(lbl);
     }
+    b.addSubview_(circle);
   } else {
-    b.setBackgroundColor_(rgba(1, 1, 1, 0.25));
     const img = entry ? getAppIcon(entry.bid) : null;
     if (img) {
-      const iv = cls("UIImageView").alloc().initWithFrame_([0, 0, s, s]);
+      const iv = cls("UIImageView").alloc().initWithFrame_([ring, ring, innerS, innerS]);
       iv.setImage_(img);
       iv.setContentMode_(2);
+      iv.setClipsToBounds_(true);
+      iv.layer().setCornerRadius_(innerS / 2);
       iv.setUserInteractionEnabled_(false);
       b.addSubview_(iv);
     } else {
-      const lbl = cls("UILabel").alloc().initWithFrame_([4, 4, s - 8, s - 8]);
+      const lbl = cls("UILabel").alloc().initWithFrame_([ring, ring, innerS, innerS]);
       lbl.setText_(entry ? entry.name.slice(0, 2) : "App");
       lbl.setTextAlignment_(1);
+      lbl.setBackgroundColor_(adaptiveSurface(0.95));
+      lbl.setClipsToBounds_(true);
+      lbl.layer().setCornerRadius_(innerS / 2);
       lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(13));
       lbl.setTextColor_(color("labelColor"));
       lbl.setUserInteractionEnabled_(false);
@@ -1668,16 +1695,14 @@ function highlightFanSlot(idx) {
   if (prev >= 0 && fanItems[prev]) {
     const b = fanItems[prev].btn;
     b.setTransform_([1, 0, 0, 1, 0, 0]);
-    b.layer().setBorderWidth_(1.4);
-    b.layer().setBorderColor_(rgba(1, 1, 1, 0.38).CGColor());
+    b.setBackgroundColor_(rgba(1, 1, 1, 0.44));
     springScale(b, 1.24, 1.0, 19, 380);
   }
   if (idx >= 0 && fanItems[idx]) {
     const it = fanItems[idx];
     const b = it.btn;
     b.setTransform_([1.24, 0, 0, 1.24, 0, 0]);
-    b.layer().setBorderWidth_(2.5);
-    b.layer().setBorderColor_(rgba(0.24, 0.62, 1.0, 0.98).CGColor());
+    b.setBackgroundColor_(rgba(0.20, 0.58, 1.0, 0.98));
     fanRoot.bringSubviewToFront_(b);
     springScale(b, 1.0, 1.24, 16, 400);
     updateFanPill(it.isMore ? "更多应用" : it.entry.name, true);
@@ -1859,8 +1884,6 @@ function ensureGridUI(scene) {
   gridWin.setClipsToBounds_(true);
   gridWin.layer().setCornerRadius_(28);
   if (gridWin.layer().respondsToSelector_("setCornerCurve:")) gridWin.layer().setCornerCurve_("continuous");
-  gridWin.layer().setBorderWidth_(0.8);
-  gridWin.layer().setBorderColor_(rgba(1, 1, 1, 0.26).CGColor());
   gridWin.addSubview_(gridCard);
   gridWin.setHidden_(true);
 
@@ -1948,13 +1971,16 @@ function populateGridIcons() {
       }
 
       if (item.running) {
-        const dot = cls("UIView").alloc().initWithFrame_([ix + iconS - 9, 2, 10, 10]);
+        const dotRing = cls("UIView").alloc().initWithFrame_([ix + iconS - 10, 1, 11, 11]);
+        dotRing.setBackgroundColor_(color("whiteColor"));
+        dotRing.layer().setCornerRadius_(5.5);
+        dotRing.setUserInteractionEnabled_(false);
+        const dot = cls("UIView").alloc().initWithFrame_([2, 2, 7, 7]);
         dot.setBackgroundColor_(color("systemGreenColor"));
-        dot.layer().setCornerRadius_(5);
-        dot.layer().setBorderWidth_(1.5);
-        dot.layer().setBorderColor_(color("whiteColor").CGColor());
+        dot.layer().setCornerRadius_(3.5);
         dot.setUserInteractionEnabled_(false);
-        btn.addSubview_(dot);
+        dotRing.addSubview_(dot);
+        btn.addSubview_(dotRing);
       }
 
       const nameLbl = cls("UILabel").alloc().initWithFrame_([2, 62, colW - 4, 18]);
@@ -2198,7 +2224,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.4.0 全边框自由缩放版已就绪");
+      log("魅族自由小窗 v1.4.1 稳定增强版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
@@ -2238,12 +2264,8 @@ function updateEdgeHint(forceOrient) {
       hintContent.setBackgroundColor_(color("clearColor"));
       hintWin.addSubview_(hintContent);
 
-      const bar = cls("UIView").alloc().initWithFrame_([isLeft ? 3 : hw - 6.5, 10, 3.5, hh - 20]);
+      const bar = makeContrastPill([isLeft ? 3 : hw - 7.5, 10, 4.5, hh - 20], 0, 0);
       bar.setTag_(7788);
-      bar.setBackgroundColor_(rgba(1, 1, 1, 0.48));
-      bar.layer().setCornerRadius_(1.75);
-      bar.layer().setBorderWidth_(0.5);
-      bar.layer().setBorderColor_(rgba(0, 0, 0, 0.22).CGColor());
       hintContent.addSubview_(bar);
 
       // Attach BOTH pan (direct Flyme swipe-and-pick!) AND tap on hintWin so games can NEVER block it!
@@ -2255,7 +2277,7 @@ function updateEdgeHint(forceOrient) {
     hintWin.setFrame_(toFixedRect([x, y, hw, hh], o));
     orientContainer(hintContent, hw, hh, o);
     const pill = hintContent.viewWithTag_(7788);
-    if (pill) pill.setFrame_([isLeft ? 3 : hw - 6.5, 10, 3.5, hh - 20]);
+    if (pill) pill.setFrame_([isLeft ? 3 : hw - 7.5, 10, 4.5, hh - 20]);
     hintWin.setHidden_(false);
   });
 }
