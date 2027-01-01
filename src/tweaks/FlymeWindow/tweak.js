@@ -1,4 +1,4 @@
-// FlymeWindow v1.3.0 (魅族自由小窗 - 极速丝滑版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.3.1 (魅族自由小窗 - 极速稳定版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Performance & Feel Overhaul:
 //  1. Lower, tighter bottom-corner ergonomics: edge hint bar defaults near true bottom-right (configurable slider),
 //     and the Fan Dock sits lower & snugger to the corner for effortless one-thumb reach.
@@ -144,7 +144,7 @@ function orientationFromSceneHandle(h) {
 function orientation() {
   let detected = 0, src = "";
 
-  // 1. iOS 27 verified: foreground external application scene handles (works even with Portrait Lock ON!)
+  // 1. iOS 27 verified: foreground external application scene handles
   const fgHandles = getForegroundSceneHandles();
   for (const h of fgHandles) {
     const ho = orientationFromSceneHandle(h);
@@ -152,30 +152,7 @@ function orientation() {
     if (!detected && ho >= 1 && ho <= 4) { detected = ho; src = "fgSceneHandle"; }
   }
 
-  // 2. Official Apple FBSDisplayLayoutMonitor (the exact layout SpringBoard uses for Control Center / Home bar)
-  if (detected < 2) {
-    safe("layoutMon", () => {
-      const monCls = cls("FBSDisplayLayoutMonitor");
-      if (monCls && monCls.respondsToSelector_("sharedMonitorForDisplayType:")) {
-        const mon = monCls.sharedMonitorForDisplayType_(0);
-        const lay = mon && mon.respondsToSelector_("currentLayout") ? mon.currentLayout() : null;
-        if (lay && lay.respondsToSelector_("interfaceOrientation")) {
-          const lo = Number(lay.interfaceOrientation());
-          if (lo >= 2 && lo <= 4) { detected = lo; src = "displayLayout"; }
-        }
-      }
-    });
-  }
-
-  // 3. SpringBoard frontmost / active interface orientation
-  if (detected < 2) {
-    try {
-      if (app().respondsToSelector_("_frontMostAppOrientation")) {
-        const fo = Number(app()._frontMostAppOrientation());
-        if (fo >= 2 && fo <= 4) { detected = fo; src = "frontMostApp"; }
-      }
-    } catch (e) {}
-  }
+  // 2. SpringBoard active interface orientation
   if (detected < 2) {
     try {
       const ao = Number(app().activeInterfaceOrientation());
@@ -183,13 +160,11 @@ function orientation() {
     } catch (e) {}
   }
 
-  // 4. UIDevice physical orientation fallback (NOT gated on _accessibilityFrontMostApplication!)
-  // Only suppress on Home Screen when we positively know no app is open.
+  // 3. UIDevice physical orientation fallback (when not on Home Screen)
   if (detected < 2) {
     try {
       const dev = cls("UIDevice").currentDevice();
       if (dev) {
-        if (!dev.isGeneratingDeviceOrientationNotifications()) dev.beginGeneratingDeviceOrientationNotifications();
         const d = Number(dev.orientation());
         if (d === 3 || d === 4) {
           let onHome = false;
@@ -1958,19 +1933,6 @@ function setupCornerGesture() {
         const side = strPref("corner", "右下角") === "左下角" ? 0 : 1;
         openFan(side);
         updateFanPill("轻点图标打开小窗", true);
-      }],
-      "fw_orientChanged:": ["v24@0:8@16", () => {
-        if (!active || !boolPref("showHint", true)) return;
-        after(0.45, () => {
-          if (!active || isScreenLocked()) return;
-          const o = orientation();
-          if (o !== lastTrackedOrient) {
-            lastTrackedOrient = o;
-            if (fanOpen) closeFan();
-            if (gridOpen) closeGrid();
-            updateEdgeHint();
-          }
-        });
       }]
     });
     gestureDelegate = GestureCls.alloc().init();
@@ -1988,38 +1950,13 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      safe("orientObs", () => {
-        const dev = cls("UIDevice").currentDevice();
-        if (dev && !dev.isGeneratingDeviceOrientationNotifications()) dev.beginGeneratingDeviceOrientationNotifications();
-        const nc = cls("NSNotificationCenter").defaultCenter();
-        if (nc) {
-          nc.addObserver_selector_name_object_(gestureDelegate, "fw_orientChanged:", "UIDeviceOrientationDidChangeNotification", null);
-          nc.addObserver_selector_name_object_(gestureDelegate, "fw_orientChanged:", "UIApplicationDidChangeStatusBarOrientationNotification", null);
-        }
-      });
-      // Hook SpringBoard orientation change (event-only, 0 polling!) so forced-landscape games rotate hint bar immediately
-      hook("SpringBoard", "activeInterfaceOrientationDidChangeToOrientation:willAnimateWithDuration:fromOrientation:", (self, orig, toO, dur, fromO) => {
-        orig();
-        if (active && !isScreenLocked()) {
-          after(0.3, () => {
-            if (!active || isScreenLocked()) return;
-            const o = orientation();
-            if (o !== lastTrackedOrient) {
-              lastTrackedOrient = o;
-              if (fanOpen) closeFan();
-              if (gridOpen) closeGrid();
-              updateEdgeHint();
-            }
-          });
-        }
-      });
-      log("魅族自由小窗 v1.3.0 极速丝滑版已就绪");
+      log("魅族自由小窗 v1.3.1 稳定丝滑版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
 }
 
-function updateEdgeHint() {
+function updateEdgeHint(forceOrient) {
   if (typeof newClass !== "function") return;
   const show = active && boolPref("showHint", true);
   if (!show) {
@@ -2030,7 +1967,7 @@ function updateEdgeHint() {
   if (!scene || !gestureDelegate) return;
 
   safe("placeHint", () => {
-    const o = orientation();
+    const o = forceOrient || orientation();
     lastTrackedOrient = o;
     const [W, H] = screenSizeFor(o);
     const isLeft = strPref("corner", "右下角") === "左下角";
@@ -2107,18 +2044,16 @@ if (typeof onPost === "function") {
   });
 }
 
-// ---------------- Lifecycle (ZERO periodic polling timers!) ----------------
+// ---------------- Lifecycle (Ultra-safe minimal startup, ZERO periodic polling!) ----------------
 function applyAll() {
   setupCornerGesture();
-  if (!isScreenLocked()) updateEdgeHint();
+  if (!isScreenLocked()) updateEdgeHint(1); // pure portrait placement at startup; zero heavy scene queries!
   ensureMWHooks();
 }
 
-after(1.5, () => {
+after(2.0, () => {
   if (!active) return;
   applyAll();
-  // Warm up cached app list + top-5 fan icons once in background so first swipe has 0ms lag!
-  after(1.2, () => { if (active) refreshAppList(true); });
 });
 
 onPrefs(() => {
