@@ -1,6 +1,6 @@
 {
  "name": "ChenLab",
- "description": "iOS 27 精品轻量插件源：ArcWin 自由小窗、Velvet 经典动效、StayCore 静驻保活、EcoSleep 息屏节能。",
+ "description": "iOS 27 精品轻量插件源：ArcWin 自由小窗、Velvet 经典动效、EdgeBack 全局返回、StayCore 静驻保活、EcoSleep 息屏节能。",
  "packages": [
   {
    "id": "com.xiaochen.classicanims",
@@ -12,6 +12,17 @@
    "file": "packages/com.xiaochen.classicanims-1.2.2.json",
    "sha256": "0a2b949bf4fdf8c0a4b44946543f88a39c011abffbcd3e7faa11c51bb390bf31",
    "icon": "icons/com.xiaochen.classicanims.png"
+  },
+  {
+   "id": "com.xiaochen.edgeback",
+   "name": "EdgeBack",
+   "version": "1.0.0",
+   "author": "xiaochen",
+   "description": "全局右边缘左滑返回：单手从屏幕右侧边缘往左轻划松手即可返回上一页，无视觉弹窗与震动打扰；自动避开桌面、锁屏、键盘与右下角 ArcWin 小窗，横屏默认自动暂停防打游戏误触，零后台轮询省电。",
+   "section": "Gestures",
+   "file": "packages/com.xiaochen.edgeback-1.0.0.json",
+   "sha256": "515275a2c9957db9a86a7591d3d61ff7af69bb793bb6813b51cce7badaad25c8",
+   "icon": "icons/com.xiaochen.edgeback.png"
   },
   {
    "id": "com.xiaochen.flymewindow",

@@ -1,0 +1,68 @@
+{
+  "id": "com.xiaochen.edgeback",
+  "name": "EdgeBack",
+  "version": "1.0.0",
+  "author": "xiaochen",
+  "section": "Gestures",
+  "description": "全局右边缘左滑返回：单手从屏幕右侧边缘往左轻划松手即可返回上一页，无视觉弹窗与震动打扰；自动避开桌面、锁屏、键盘与右下角 ArcWin 小窗，横屏默认自动暂停防打游戏误触，零后台轮询省电。",
+  "prefs": [
+    {
+      "key": "pauseInLandscape",
+      "title": "横屏自动暂停（防打游戏误触）",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "edgeWidth",
+      "title": "右边缘宽度",
+      "kind": "slider",
+      "default": 26,
+      "min": 14,
+      "max": 48,
+      "step": 2
+    },
+    {
+      "key": "triggerDist",
+      "title": "触发滑动距离",
+      "kind": "slider",
+      "default": 42,
+      "min": 24,
+      "max": 80,
+      "step": 4
+    },
+    {
+      "key": "topPct",
+      "title": "热区顶部 (%)",
+      "kind": "slider",
+      "default": 15,
+      "min": 5,
+      "max": 45,
+      "step": 5
+    },
+    {
+      "key": "bottomPct",
+      "title": "热区底部 (%)",
+      "kind": "slider",
+      "default": 80,
+      "min": 55,
+      "max": 95,
+      "step": 5
+    },
+    {
+      "key": "skipKeyboard",
+      "title": "键盘区域自动避让（防滑行输入误触）",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "blacklist",
+      "title": "禁用应用（应用名或包名，逗号隔开）",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "kind": "note",
+      "title": "说明：在任意 App 内从屏幕右侧边缘往左轻划并松手即可返回上一页（反悔可推回右边缘取消）。桌面、锁屏、多任务、控制中心、键盘与右下角 ArcWin 小窗区域均自动避让；修改设置立即生效。"
+    }
+  ]
+}
