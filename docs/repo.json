@@ -1,0 +1,40 @@
+{
+ "name": "小晨的 jinsb 插件源",
+ "description": "专为 iPhone / iOS 27 打造的实用插件：魅族风右下角自由小窗、jinsb 三重保活、智能低电量省电。",
+ "packages": [
+  {
+   "id": "com.xiaochen.flymewindow",
+   "name": "魅族自由小窗",
+   "version": "1.0.0",
+   "author": "xiaochen",
+   "description": "任意应用右下角斜划呼出小窗面板，支持当前应用变小窗、贴边变迷你气泡、一键上下分屏（需配合开启 jinsb 自带 MilkyWay）。",
+   "section": "Multitasking",
+   "file": "packages/com.xiaochen.flymewindow-1.0.0.json",
+   "sha256": "8d2f2c7872da70050c509d7bd486b8bd02a2aaa0f67f05cfb5e3086756177710",
+   "icon": "icons/com.xiaochen.flymewindow.png"
+  },
+  {
+   "id": "com.xiaochen.jinsbkeepalive",
+   "name": "jinsb 后台保活",
+   "version": "1.0.0",
+   "author": "xiaochen",
+   "description": "驻留桌面为 jinsb 提供三重守护：防多任务划掉误杀、后台防系统冻结锁、意外退出自动静默拉起。",
+   "section": "System",
+   "file": "packages/com.xiaochen.jinsbkeepalive-1.0.0.json",
+   "sha256": "b0cbdfa0c0befb6e77f07f6fa1554de3060ab7d44764466b7d59baf669ccd1f1",
+   "icon": "icons/com.xiaochen.jinsbkeepalive.png"
+  },
+  {
+   "id": "com.xiaochen.smartpowersaver",
+   "name": "智能低电量省电",
+   "version": "1.0.0",
+   "author": "xiaochen",
+   "description": "锁屏自动开启系统低电量模式降频省电、解锁恢复流畅；支持低电量自动开与插电自动关。",
+   "section": "Battery",
+   "file": "packages/com.xiaochen.smartpowersaver-1.0.0.json",
+   "sha256": "8db794ac8710334170081d012f34247c1312652fe62ce90e17195ad8f3f4e842",
+   "icon": "icons/com.xiaochen.smartpowersaver.png"
+  }
+ ],
+ "icon": "icon.png"
+}

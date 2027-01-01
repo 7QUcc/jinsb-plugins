@@ -1,0 +1,48 @@
+{
+ "id": "com.xiaochen.jinsbkeepalive",
+ "name": "jinsb 后台保活",
+ "version": "1.0.0",
+ "author": "xiaochen",
+ "description": "驻留桌面为 jinsb 提供三重守护：防多任务划掉误杀、后台防系统冻结锁、意外退出自动静默拉起。",
+ "section": "System",
+ "prefs": [
+  {
+   "key": "preventSwipeKill",
+   "title": "防后台卡片上滑误杀 jinsb",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "holdAssertion",
+   "title": "后台防冻结锁（保持 MilkyWay 等插件流畅）",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "autoRelaunch",
+   "title": "检测到意外退出后自动后台静默拉起",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "checkInterval",
+   "title": "保活巡检间隔（秒）",
+   "kind": "slider",
+   "default": 20,
+   "min": 10,
+   "max": 120,
+   "step": 5
+  },
+  {
+   "key": "bundleId",
+   "title": "自定义 jinsb 包名（留空自动识别）",
+   "kind": "text",
+   "default": ""
+  },
+  {
+   "kind": "note",
+   "title": "提示：请在系统「设置 > 通用 > 后台 App 刷新」中为 jinsb 开启权限，效果更稳。"
+  }
+ ],
+ "script": "// JinsbKeepAlive (jinsb 后台保活) - runs resident inside SpringBoard\n// Three-layer protection for jinsb on iOS 27:\n//  1. Prevent swipe-to-kill in App Switcher (hooks SBDeviceApplicationSceneHandle prefersKillingInSwitcherDisabled).\n//  2. Acquire & retain RBSAssertion on jinsb's PID to stop iOS from suspending/throttling jinsb in background.\n//  3. Watchdog timer that silently relaunches jinsb in background if iOS ever terminates it under memory pressure.\n\nlet active = true;\nlet detectedBid = null;\nlet searchedOnce = false;\nlet heldAssertion = null;\nlet heldPid = 0;\nlet lastRelaunchAt = 0;\nlet stopTimer = null;\n\nconst safe = (where, fn) => { try { return fn(); } catch (e) { log(where + \": \" + e); return null; } };\nconst boolPref = (k, d) => { const v = pref(k); return v === null || v === undefined ? d : !!v; };\nconst strPref = (k, d) => { const v = pref(k); return v === null || v === undefined ? d : String(v).trim(); };\nconst numPref = (k, d) => { const n = Number(pref(k)); return Number.isFinite(n) && n >= 10 ? n : d; };\n\n// BKSProcessAssertion flags (same proven constants used in jinsb MilkyWay)\nconst BKS_PREVENT_SUSPEND = 1 << 0;\nconst BKS_PREVENT_THROTTLE = 1 << 1;\nconst BKS_ALLOW_IDLE_SLEEP = 1 << 2;\nconst BKS_WANTS_FG_PRIORITY = 1 << 3;\nconst BKS_PREVENT_THROTTLE_UI = 1 << 5;\nconst BKS_REASON_BACKGROUND_UI = 19;\n\nfunction findJinsbBundleID(forceScan) {\n  const custom = strPref(\"bundleId\", \"\");\n  if (custom) return custom;\n  if (detectedBid) return detectedBid;\n  if (searchedOnce && !forceScan) return null;\n  searchedOnce = true;\n\n  const found = safe(\"findJinsb\", () => {\n    const ws = cls(\"LSApplicationWorkspace\").defaultWorkspace();\n    const all = ws ? ws.allInstalledApplications() : [];\n    let fallback = null;\n    for (const p of all || []) {\n      const kind = String(p.applicationType() || \"\");\n      if (kind !== \"User\") continue;\n      const bid = String(p.applicationIdentifier() || \"\");\n      const name = String(p.localizedName() || \"\");\n      const lbid = bid.toLowerCase(), lname = name.toLowerCase();\n      if (lname === \"jinsb\" || lbid.endsWith(\".jinsb\")) return bid;\n      if (!fallback && (lname.includes(\"jinsb\") || lbid.includes(\"jinsb\"))) fallback = bid;\n    }\n    return fallback;\n  });\n\n  if (found) {\n    detectedBid = found;\n    log(\"自动识别到 jinsb 包名: \" + found);\n  }\n  return found;\n}\n\nfunction getAppPid(bid) {\n  if (!bid) return 0;\n  return safe(\"getPid\", () => {\n    const ctrl = cls(\"SBApplicationController\").sharedInstance();\n    if (!ctrl) return 0;\n    const sbApp = ctrl.applicationWithBundleIdentifier_(bid);\n    if (!sbApp) return 0;\n    const ps = sbApp.processState();\n    if (!ps || !ps.isRunning()) return 0;\n    return Number(ps.pid()) || 0;\n  }) || 0;\n}\n\nfunction releaseAssertion() {\n  if (!heldAssertion) return;\n  safe(\"releaseAssertion\", () => {\n    if (heldAssertion.respondsToSelector_(\"invalidate\")) heldAssertion.invalidate();\n  });\n  heldAssertion = null;\n  heldPid = 0;\n}\n\nfunction acquireAssertionForPid(pid, bid) {\n  if (pid <= 0) { releaseAssertion(); return; }\n  if (heldAssertion && heldPid === pid) return;\n  releaseAssertion();\n\n  safe(\"acquireAssertion\", () => {\n    const TargetCls = cls(\"RBSTarget\");\n    const AttrCls = cls(\"RBSLegacyAttribute\");\n    const AssertCls = cls(\"RBSAssertion\");\n    if (!TargetCls || !AttrCls || !AssertCls) {\n      log(\"系统缺少 RBSAssertion 类，跳过防冻结锁\");\n      return;\n    }\n    const target = TargetCls.targetWithPid_(pid);\n    const flags = BKS_PREVENT_SUSPEND | BKS_PREVENT_THROTTLE | BKS_WANTS_FG_PRIORITY | BKS_PREVENT_THROTTLE_UI;\n    const attr = AttrCls.attributeWithReason_flags_(BKS_REASON_BACKGROUND_UI, flags);\n    const assertion = AssertCls.alloc().initWithExplanation_target_attributes_(\"JinsbKeepAlive holding background process\", target, [attr]);\n    const ok = assertion.acquireWithError_(null);\n    if (ok) {\n      heldAssertion = assertion;\n      heldPid = pid;\n      log(\"已为 jinsb (PID \" + pid + \", \" + bid + \") 加上防冻结保活锁\");\n    } else {\n      log(\"防冻结保活锁申请失败 (PID \" + pid + \")\");\n    }\n  });\n}\n\nfunction checkOnce() {\n  if (!active) return;\n  const bid = findJinsbBundleID();\n  if (!bid) return;\n\n  const pid = getAppPid(bid);\n  if (pid > 0) {\n    if (boolPref(\"holdAssertion\", true)) {\n      acquireAssertionForPid(pid, bid);\n    } else {\n      releaseAssertion();\n    }\n    return;\n  }\n\n  // Not running right now\n  releaseAssertion();\n  if (!boolPref(\"autoRelaunch\", true)) return;\n\n  const now = Date.now();\n  // Cooldown: at least 60 seconds between auto relaunches to avoid battery drain loops\n  if (now - lastRelaunchAt < 60000) return;\n  lastRelaunchAt = now;\n\n  safe(\"relaunch\", () => {\n    log(\"检测到 jinsb 已退出，正在后台静默拉起: \" + bid);\n    cls(\"UIApplication\").sharedApplication().launchApplicationWithIdentifier_suspended_(bid, true);\n    after(3, () => {\n      if (!active || !boolPref(\"holdAssertion\", true)) return;\n      const newPid = getAppPid(bid);\n      if (newPid > 0) acquireAssertionForPid(newPid, bid);\n    });\n  });\n}\n\nfunction restartWatcher() {\n  if (stopTimer) { stopTimer(); stopTimer = null; }\n  if (!active) return;\n  const interval = numPref(\"checkInterval\", 20);\n  stopTimer = every(interval, checkOnce);\n}\n\n// Layer 1: Prevent accidental swipe-to-kill in App Switcher (proven on iOS 27.0.1)\nhook(\"SBDeviceApplicationSceneHandle\", \"prefersKillingInSwitcherDisabled\", (self, orig) => {\n  if (active && boolPref(\"preventSwipeKill\", true)) {\n    const bid = findJinsbBundleID();\n    if (bid) {\n      const appObj = safe(\"sceneApp\", () => self.application());\n      const curBid = appObj ? safe(\"sceneBid\", () => String(appObj.bundleIdentifier() || \"\")) : \"\";\n      if (curBid && curBid === bid) return true;\n    }\n  }\n  return orig();\n});\n\nafter(2, () => {\n  if (!active) return;\n  checkOnce();\n  restartWatcher();\n});\n\nonPrefs(() => {\n  detectedBid = null; // re-evaluate if user edited bundleId\n  searchedOnce = false;\n  if (!active) return;\n  findJinsbBundleID(true);\n  checkOnce();\n  restartWatcher();\n});\n\nonSwitch(on => {\n  active = !!on;\n  if (!active) {\n    if (stopTimer) { stopTimer(); stopTimer = null; }\n    releaseAssertion();\n    log(\"jinsb 后台保活已暂停\");\n  } else {\n    checkOnce();\n    restartWatcher();\n    log(\"jinsb 后台保活已恢复\");\n  }\n});\n"
+}

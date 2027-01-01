@@ -1,0 +1,74 @@
+{
+  "id": "com.xiaochen.flymewindow",
+  "name": "魅族自由小窗",
+  "version": "1.0.0",
+  "author": "xiaochen",
+  "section": "Multitasking",
+  "description": "任意应用右下角斜划呼出小窗面板，支持当前应用变小窗、贴边变迷你气泡、一键上下分屏（需配合开启 jinsb 自带 MilkyWay）。",
+  "prefs": [
+    {
+      "key": "triggerAction",
+      "title": "右下角斜划动作",
+      "kind": "choice",
+      "default": "弹出应用面板",
+      "options": ["弹出应用面板", "当前应用变小窗"]
+    },
+    {
+      "key": "corner",
+      "title": "斜划触发角落",
+      "kind": "choice",
+      "default": "右下角",
+      "options": ["右下角", "左下角", "左右下角"]
+    },
+    {
+      "key": "showHint",
+      "title": "边缘显示半透明引导小细条（可轻点/左滑呼出）",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "hotzone",
+      "title": "角落斜划热区范围（越大越易触发）",
+      "kind": "slider",
+      "default": 72,
+      "min": 45,
+      "max": 120,
+      "step": 5
+    },
+    {
+      "key": "windowSize",
+      "title": "小窗默认尺寸",
+      "kind": "choice",
+      "default": "中 (68%)",
+      "options": ["小 (58%)", "中 (68%)", "大 (80%)"]
+    },
+    {
+      "key": "flymeStyle",
+      "title": "安卓/魅族风圆角外观与自动居中",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "edgeBubble",
+      "title": "拖到左/右边缘或最小化时缩成贴边气泡",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "trueFullscreen",
+      "title": "点放大按钮直接切换为真全屏应用",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "pinnedApps",
+      "title": "置顶常用应用（名称或包名，逗号隔开）",
+      "kind": "text",
+      "default": "微信,QQ,抖音,哔哩哔哩,小红书,Safari"
+    },
+    {
+      "kind": "note",
+      "title": "使用前请在 jinsb 里同时开启自带的 MilkyWay，并保持 Log 页右上角齿轮中的 Stay without jinsb 为开启状态。"
+    }
+  ]
+}

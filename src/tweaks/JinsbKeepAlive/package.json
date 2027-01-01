@@ -1,0 +1,47 @@
+{
+  "id": "com.xiaochen.jinsbkeepalive",
+  "name": "jinsb 后台保活",
+  "version": "1.0.0",
+  "author": "xiaochen",
+  "section": "System",
+  "description": "驻留桌面为 jinsb 提供三重守护：防多任务划掉误杀、后台防系统冻结锁、意外退出自动静默拉起。",
+  "prefs": [
+    {
+      "key": "preventSwipeKill",
+      "title": "防后台卡片上滑误杀 jinsb",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "holdAssertion",
+      "title": "后台防冻结锁（保持 MilkyWay 等插件流畅）",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "autoRelaunch",
+      "title": "检测到意外退出后自动后台静默拉起",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "checkInterval",
+      "title": "保活巡检间隔（秒）",
+      "kind": "slider",
+      "default": 20,
+      "min": 10,
+      "max": 120,
+      "step": 5
+    },
+    {
+      "key": "bundleId",
+      "title": "自定义 jinsb 包名（留空自动识别）",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "kind": "note",
+      "title": "提示：请在系统「设置 > 通用 > 后台 App 刷新」中为 jinsb 开启权限，效果更稳。"
+    }
+  ]
+}

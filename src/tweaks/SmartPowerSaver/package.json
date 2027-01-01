@@ -1,0 +1,62 @@
+{
+  "id": "com.xiaochen.smartpowersaver",
+  "name": "智能低电量省电",
+  "version": "1.0.0",
+  "author": "xiaochen",
+  "section": "Battery",
+  "description": "锁屏自动开启系统低电量模式降频省电、解锁恢复流畅；支持低电量自动开与插电自动关。",
+  "prefs": [
+    {
+      "key": "lockEnable",
+      "title": "锁屏后自动开启低电量模式",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "unlockRestore",
+      "title": "解锁后自动恢复正常性能",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "lockDelay",
+      "title": "锁屏后延迟开启时间（秒）",
+      "kind": "slider",
+      "default": 5,
+      "min": 0,
+      "max": 60,
+      "step": 5
+    },
+    {
+      "key": "lowBatteryEnable",
+      "title": "电量低于阈值时自动开启",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "lowBatteryThreshold",
+      "title": "低电量自动触发阈值（%）",
+      "kind": "slider",
+      "default": 30,
+      "min": 10,
+      "max": 80,
+      "step": 5
+    },
+    {
+      "key": "disableOnCharge",
+      "title": "插电充电时自动关闭低电量模式",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "alwaysOn",
+      "title": "始终保持低电量模式（强制长续航）",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "说明：如果你手动打开了系统低电量模式，解锁时本插件不会擅自帮你关掉，只管理插件自己自动开启的状态。"
+    }
+  ]
+}

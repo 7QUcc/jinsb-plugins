@@ -1,0 +1,23 @@
+# 项目笔记（jinsb-plugins）
+
+## 基本信息
+- 本地路径：`d:\1\dylib`
+- GitHub 仓库：`https://github.com/7QUcc/jinsb-plugins`
+- 插件源地址（GitHub Pages）：`https://7qucc.github.io/jinsb-plugins/`
+- 目标设备与系统：iPhone 14 Pro / iOS 27.0.1（jinsb 独立脚本插件源）
+
+## 变更记录
+
+### 2027-01-01 初始化插件源并发布首批 3 款插件
+- **小晨的需求与选择**：
+  - 选择独立插件源方式（不重编 jinsb 本体），新建 GitHub 仓库作为后续插件发布源。
+  - 确定 3 款首发插件：
+    1. **魅族自由小窗 (`com.xiaochen.flymewindow`)**：默认模式 A（右下角往左上斜划呼出应用面板，带「当前小窗 / 上下分屏 / 贴边还原 / 全关」快捷按钮，配合 jinsb 自带 MilkyWay 实现真小窗、贴边迷你气泡、真全屏与上下分屏）。
+    2. **jinsb 后台保活 (`com.xiaochen.jinsbkeepalive`)**：三重保活（防卡片上滑误杀 + RBSAssertion 防冻结锁 + 掉线静默拉起）。
+    3. **智能低电量省电 (`com.xiaochen.smartpowersaver`)**：锁屏延迟自动开低电量模式、解锁自动恢复、低电量自动开与充电自动关。
+- **关键技术核实与踩坑预防**：
+  - `Powercuff` 需注入 `thermalmonitord` 守护进程，jinsb 独立插件只能跑在 SpringBoard 或用户 App 内，因此省电方案采用 SpringBoard 原生 `_PMLowPowerMode`（兼容 `_CDBatterySaver`）智能切换低电量模式。
+  - `FlymeWindow` 借力 jinsb 已在 iOS 27 跑通的 `MilkyWay`（通过 `SBSApplicationShortcutItem` `com.milkyway.reborn.openwindow` 唤起 `mw_openInWindow`），手势采用 `_UISystemGestureManager` + `UIPanGestureRecognizer` 精确判定右下角斜划，不挡底部按钮；贴边气泡采用独立 54×54 `UIWindow` 避免手势穿透风险；对 `MWWindowView` 的 hook 带懒加载重试，避免加载顺序问题。
+  - `JinsbKeepAlive` 复用 iOS 27.0.1 已验证的 `SBDeviceApplicationSceneHandle.prefersKillingInSwitcherDisabled` 与 `RBSAssertion`，并带 60 秒拉起冷却。
+- **验证方式**：
+  - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
