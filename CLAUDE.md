@@ -22,6 +22,14 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-01 魅族自由小窗 v1.3.2 彻底攻克横屏游戏划不出的 4 个根因
+- **根因定位**：
+  1. iOS 27 的前台应用句柄存放在私有 ivar `_externalForegroundApplicationSceneHandles`（需通过 KVC `valueForKey_` 读取），且 v1.3.1 误删了 `UIDevice.beginGeneratingDeviceOrientationNotifications()` 导致 `UIDevice.orientation` 恒为 0；
+  2. `g.velocityInView_(v)` 未通过 `convertPoint:toCoordinateSpace:` 转到 `fixedCoordinateSpace`，若系统手势宿主视图本身已旋转则速度向量会错转 90° 导致方向判定 100% 拒绝；
+  3. 缺少 `gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:` 返回 `true`，全屏横屏游戏开启 Edge Deferring 时系统边缘保护手势会吞掉边角斜划；
+  4. 引导小细条缺少亮屏自动同步旋转，导致进横屏游戏后小细条仍停在竖屏位置。
+- **修复内容**：补齐 KVC ivar + `FBSceneManager` + `UIDevice`（带防平放记忆）四重方向识别；用两点坐标映射精准计算 `fixedVel`；允许与系统边缘手势同时识别并适当放宽横屏速度/角度阈值；增加仅在亮屏且开启引导条时运行的 3.5s 轻量方向同步（锁屏立刻停止）。
+
 ### 2027-01-01 魅族自由小窗 v1.3.1 修复注入期崩溃重启
 - **原因排查**：v1.3.0 在注入启动阶段新增了 `FBSDisplayLayoutMonitor` 客户端调用、`SpringBoard` 核心方向切换 hook、`NSNotificationCenter` 向动态脚本类发通知、以及启动期全量扫描已安装应用，这些均存在触发 SpringBoard 崩溃重启的风险。
 - **修复**：全部移除以上 4 项启动期高风险调用；注入期仅挂载角落手势与轻量引导条（0 场景查询、0 全量扫描、0 通知监听）；横屏方向改在手指触碰四角时按需读取已验证的 `SBSceneManagerCoordinator` / `UIDevice`，应用列表在首次划出时才缓存。

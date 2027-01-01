@@ -1,4 +1,4 @@
-// FlymeWindow v1.3.1 (魅族自由小窗 - 极速稳定版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.3.2 (魅族自由小窗 - 横屏全适配丝滑版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Performance & Feel Overhaul:
 //  1. Lower, tighter bottom-corner ergonomics: edge hint bar defaults near true bottom-right (configurable slider),
 //     and the Fan Dock sits lower & snugger to the corner for effortless one-thumb reach.
@@ -73,6 +73,19 @@ function toList(col) {
 }
 
 let lastOrientSource = "";
+let lastDeviceOrient = 1;
+let devOrientStarted = false;
+
+function ensureDeviceOrientOn() {
+  if (devOrientStarted) return;
+  devOrientStarted = true;
+  safe("devOrientOn", () => {
+    const dev = cls("UIDevice").currentDevice();
+    if (dev && !dev.isGeneratingDeviceOrientationNotifications()) {
+      dev.beginGeneratingDeviceOrientationNotifications();
+    }
+  });
+}
 
 function getForegroundSceneHandles() {
   const handles = [];
@@ -97,6 +110,7 @@ function getForegroundSceneHandles() {
       }
     }
     for (const m of mgrs) {
+      // 1. Public selector forms
       for (const sel of ["externalForegroundApplicationSceneHandles", "foregroundApplicationSceneHandles"]) {
         if (m.respondsToSelector_(sel)) {
           const list = toList(m[sel]());
@@ -106,6 +120,17 @@ function getForegroundSceneHandles() {
           }
         }
       }
+      // 2. iOS 27 private ivar via KVC (verified in jinsb MilkyWay MWKeyboard.m line 63!)
+      for (const key of ["_externalForegroundApplicationSceneHandles", "_externalApplicationSceneHandles"]) {
+        try {
+          const val = m.valueForKey_(key);
+          const list = toList(val);
+          if (list.length) {
+            for (const h of list) handles.push(h);
+            return;
+          }
+        } catch (e) {}
+      }
     }
   });
   return handles;
@@ -113,12 +138,7 @@ function getForegroundSceneHandles() {
 
 function orientationFromSceneHandle(h) {
   if (!h) return 0;
-  try {
-    if (h.respondsToSelector_("currentInterfaceOrientation")) {
-      const o = Number(h.currentInterfaceOrientation());
-      if (o >= 1 && o <= 4) return o;
-    }
-  } catch (e) {}
+  // Prefer the live FBScene's clientSettings (what the game is actually drawing!)
   try {
     const sc = h.respondsToSelector_("sceneIfExists") ? h.sceneIfExists() : (h.respondsToSelector_("scene") ? h.scene() : null);
     if (sc) {
@@ -138,21 +158,47 @@ function orientationFromSceneHandle(h) {
       }
     }
   } catch (e) {}
+  try {
+    if (h.respondsToSelector_("currentInterfaceOrientation")) {
+      const o = Number(h.currentInterfaceOrientation());
+      if (o >= 1 && o <= 4) return o;
+    }
+  } catch (e) {}
   return 0;
 }
 
 function orientation() {
   let detected = 0, src = "";
 
-  // 1. iOS 27 verified: foreground external application scene handles
+  // 1. iOS 27 verified: foreground external application scene handles (works even with Portrait Lock ON!)
   const fgHandles = getForegroundSceneHandles();
   for (const h of fgHandles) {
     const ho = orientationFromSceneHandle(h);
-    if (ho >= 3 && ho <= 4) { detected = ho; src = "fgSceneHandle"; break; }
-    if (!detected && ho >= 1 && ho <= 4) { detected = ho; src = "fgSceneHandle"; }
+    if (ho >= 3 && ho <= 4) { detected = ho; src = "fgScene"; break; }
+    if (!detected && ho >= 1 && ho <= 4) { detected = ho; src = "fgScene"; }
   }
 
-  // 2. SpringBoard active interface orientation
+  // 2. Fallback: scan FBSceneManager active foreground scenes
+  if (detected < 2) {
+    safe("fbScan", () => {
+      const fbCls = cls("FBSceneManager");
+      const fb = fbCls && fbCls.respondsToSelector_("sharedInstance") ? fbCls.sharedInstance() : null;
+      if (!fb || !fb.respondsToSelector_("allScenes")) return;
+      for (const sc of toList(fb.allScenes())) {
+        const st = sc && sc.respondsToSelector_("settings") ? sc.settings() : null;
+        if (!st || !st.respondsToSelector_("isForeground") || !st.isForeground()) continue;
+        const sid = sc.respondsToSelector_("identifier") ? String(sc.identifier() || "") : "";
+        if (!sid || sid.includes("springboard") || sid.includes("SpringBoard")) continue;
+        const cs = sc.respondsToSelector_("clientSettings") ? sc.clientSettings() : null;
+        const co = cs && cs.respondsToSelector_("interfaceOrientation") ? Number(cs.interfaceOrientation()) : 0;
+        if (co >= 3 && co <= 4) { detected = co; src = "fbScene"; break; }
+        const so = st.respondsToSelector_("interfaceOrientation") ? Number(st.interfaceOrientation()) : 0;
+        if (so >= 3 && so <= 4) { detected = so; src = "fbScene"; break; }
+      }
+    });
+  }
+
+  // 3. SpringBoard active interface orientation
   if (detected < 2) {
     try {
       const ao = Number(app().activeInterfaceOrientation());
@@ -160,19 +206,22 @@ function orientation() {
     } catch (e) {}
   }
 
-  // 3. UIDevice physical orientation fallback (when not on Home Screen)
+  // 4. UIDevice physical orientation fallback (keep remembering last non-flat orientation)
   if (detected < 2) {
     try {
+      ensureDeviceOrientOn();
       const dev = cls("UIDevice").currentDevice();
       if (dev) {
         const d = Number(dev.orientation());
-        if (d === 3 || d === 4) {
+        if (d >= 1 && d <= 4) lastDeviceOrient = d;
+        const useD = (d === 3 || d === 4) ? d : ((d === 5 || d === 6) ? lastDeviceOrient : 1);
+        if (useD === 3 || useD === 4) {
           let onHome = false;
           try {
             const front = app()._accessibilityFrontMostApplication();
             if (!front && fgHandles.length === 0) onHome = true;
           } catch (e) {}
-          if (!onHome) { detected = d; src = "uiDevice"; }
+          if (!onHome) { detected = useD; src = "uiDevice"; }
         }
       }
     } catch (e) {}
@@ -1856,6 +1905,8 @@ function setupCornerGesture() {
   if (typeof newClass !== "function") return;
   if (!GestureCls) {
     GestureCls = newClass("FWCornerGestureDelegate", "NSObject", {
+      // Allow firing simultaneously with iOS full-screen game edge-deferring / home-bar recognizers!
+      "gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:": ["B32@0:8@16@24", () => true],
       "gestureRecognizerShouldBegin:": ["B24@0:8@16", (self, orig, g) => {
         if (!active || fanOpen || gridOpen) return false;
         return safe("shouldBegin", () => {
@@ -1865,9 +1916,11 @@ function setupCornerGesture() {
 
           // Ultra-fast O(1) corner pre-check: 98% of touches exit immediately with 0 scene queries!
           const baseHot = numPref("hotzone", 80);
-          const maxEdge = Math.max(112, baseHot + 28);
+          const maxEdge = Math.max(116, baseHot + 30);
           const [UW, UH] = uprightSize();
-          const fixedPt = v.convertPoint_toCoordinateSpace_(g.locationInView_(v), s.fixedCoordinateSpace());
+          const locV = g.locationInView_(v);
+          const fixedSpace = s.fixedCoordinateSpace();
+          const fixedPt = v.convertPoint_toCoordinateSpace_(locV, fixedSpace);
           const fx = Number(fixedPt[0]), fy = Number(fixedPt[1]);
           const nearLR = fx <= maxEdge || fx >= UW - maxEdge;
           const nearTB = fy <= maxEdge || fy >= UH - maxEdge;
@@ -1876,14 +1929,13 @@ function setupCornerGesture() {
           const o = orientation();
           const [W, H] = o >= 3 ? [UH, UW] : [UW, UH];
           const [x, y] = fixedPointToInterface(fixedPt, o);
-          // Widen corner hotzone slightly in landscape to account for Dynamic Island / curved bezel reach
-          const hotW = o >= 3 ? Math.max(baseHot, 108) : baseHot;
-          const hotH = o >= 3 ? Math.max(baseHot + 16, 104) : Math.max(96, baseHot + 20);
+          // Generous corner hotzone in landscape to work smoothly around curved bezel & game HUD
+          const hotW = o >= 3 ? Math.max(baseHot, 114) : baseHot;
+          const hotH = o >= 3 ? Math.max(baseHot + 18, 110) : Math.max(96, baseHot + 20);
 
-          // If orientation changed (e.g. game forced landscape without device tilt), sync hint bar immediately!
           if (o !== lastTrackedOrient) {
             lastTrackedOrient = o;
-            after(0.05, () => { if (active && !isScreenLocked()) updateEdgeHint(); });
+            after(0.05, () => { if (active && !isScreenLocked()) updateEdgeHint(o); });
           }
 
           const corner = strPref("corner", "右下角");
@@ -1894,12 +1946,23 @@ function setupCornerGesture() {
           const inLeft = allowLeft && x <= hotW && y >= H - hotH;
           if (!inRight && !inLeft) return false;
 
-          const [vx, vy] = fixedVecToInterface(g.velocityInView_(v), o);
+          // Convert velocity accurately into fixedCoordinateSpace via two-point transform (100% immune to v's own rotation!)
+          const velV = g.velocityInView_(v);
+          const fixedPt2 = v.convertPoint_toCoordinateSpace_(
+            [Number(locV[0]) + Number(velV[0]) * 0.05, Number(locV[1]) + Number(velV[1]) * 0.05],
+            fixedSpace
+          );
+          const fixedVel = [(Number(fixedPt2[0]) - fx) * 20, (Number(fixedPt2[1]) - fy) * 20];
+          const [vx, vy] = fixedVecToInterface(fixedVel, o);
           const ax = Math.abs(vx), ay = Math.abs(vy);
-          if (vy >= -52) return false;
-          if (ax < ay * 0.22 || ay < ax * 0.22) return false;
-          if (inRight && vx < -52) { dragSide = 1; dragOrient = o; return true; }
-          if (inLeft && vx > 52) { dragSide = 0; dragOrient = o; return true; }
+
+          // Relax diagonal check slightly in landscape so thumb flicks from the bottom corner always catch
+          const minSpeed = o >= 3 ? 38 : 50;
+          const minRatio = o >= 3 ? 0.18 : 0.22;
+          if (vy >= -minSpeed) return false;
+          if (ax < ay * minRatio || ay < ax * minRatio) return false;
+          if (inRight && vx < -minSpeed) { dragSide = 1; dragOrient = o; return true; }
+          if (inLeft && vx > minSpeed) { dragSide = 0; dragOrient = o; return true; }
           return false;
         }) === true;
       }],
@@ -1950,7 +2013,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.3.1 稳定丝滑版已就绪");
+      log("魅族自由小窗 v1.3.2 横屏全适配版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
@@ -2007,6 +2070,24 @@ function updateEdgeHint(forceOrient) {
   });
 }
 
+// Awake-only gentle hint-bar orientation sync (ONLY runs when showHint is ON and screen is unlocked; stops immediately on lock!)
+let stopHintSync = null;
+function startHintSyncIfNeeded() {
+  if (stopHintSync) { stopHintSync(); stopHintSync = null; }
+  if (!active || !boolPref("showHint", true) || isScreenLocked()) return;
+  stopHintSync = every(3.5, () => {
+    if (!active || !boolPref("showHint", true) || isScreenLocked()) {
+      if (stopHintSync) { stopHintSync(); stopHintSync = null; }
+      return;
+    }
+    const o = orientation();
+    if (o !== lastTrackedOrient) {
+      lastTrackedOrient = o;
+      updateEdgeHint(o);
+    }
+  });
+}
+
 // Event-driven lock handler (hides overlays & cleans up forgotten idle windows after timeout)
 let lockSeq = 0;
 function handleLockState() {
@@ -2014,6 +2095,7 @@ function handleLockState() {
   const locked = isScreenLocked();
   const mySeq = ++lockSeq;
   if (locked) {
+    if (stopHintSync) { stopHintSync(); stopHintSync = null; }
     closeFan();
     closeGrid();
     if (hintWin) safe("hideHintLock", () => hintWin.setHidden_(true));
@@ -2034,6 +2116,7 @@ function handleLockState() {
     after(0.4, () => {
       if (!active || isScreenLocked()) return;
       updateEdgeHint();
+      startHintSyncIfNeeded();
     });
   }
 }
@@ -2044,10 +2127,13 @@ if (typeof onPost === "function") {
   });
 }
 
-// ---------------- Lifecycle (Ultra-safe minimal startup, ZERO periodic polling!) ----------------
+// ---------------- Lifecycle (Ultra-safe minimal startup) ----------------
 function applyAll() {
   setupCornerGesture();
-  if (!isScreenLocked()) updateEdgeHint(1); // pure portrait placement at startup; zero heavy scene queries!
+  if (!isScreenLocked()) {
+    updateEdgeHint(1);
+    after(2.0, () => { if (active && !isScreenLocked()) { ensureDeviceOrientOn(); startHintSyncIfNeeded(); } });
+  }
   ensureMWHooks();
 }
 
@@ -2057,9 +2143,12 @@ after(2.0, () => {
 });
 
 onPrefs(() => {
-  appListBuiltAt = 0; // force re-sort if user changed pinnedApps
+  appListBuiltAt = 0;
   if (!active) return;
-  if (!isScreenLocked()) updateEdgeHint();
+  if (!isScreenLocked()) {
+    updateEdgeHint();
+    startHintSyncIfNeeded();
+  }
   for (const w of getMWWindows()) dressMWWindow(w, false);
 });
 
@@ -2067,6 +2156,7 @@ onSwitch(on => {
   active = !!on;
   lockSeq++;
   if (!active) {
+    if (stopHintSync) { stopHintSync(); stopHintSync = null; }
     closeFan();
     closeGrid();
     for (const g of sysGestures) safe("disG", () => g.setEnabled_(false));
