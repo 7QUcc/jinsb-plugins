@@ -22,6 +22,12 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-02 经典 iOS 18 动画 v1.2.0 修复关闭过快 & 专项优化 App/小组件打断动画
+- **小晨的反馈**：v1.1.0 关闭动画变得特别快、整体不如 v1.0.1 顺滑，希望保留略快优雅的打开节奏，并专项优化 App 打断动画和小组件打断动画。
+- **原因与优化**（对照 iOS 18.2 `SBFluidSwitcherAnimationSettings.m` 与 `SBGestureInitiatedIconZoomAnimationAttributesSwitcherModifier.m`）：
+  1. **关闭不再「一巴掌拍回去」**：v1.1.0 把底排关闭弹簧压低到 `0.355`，叠加系统快滑倍速系数 `zoomDownVelocityYLayoutResponseMultiplier = 0.7` 后低至 `0.248s` 导致关闭极快。v1.2.0 将关闭弹簧回调回 1.0.1 广受好评的优雅曲线（上排 `0.445/0.515/0.560`、底排 `0.415/0.545/0.560`），并柔化快滑倍速至 `0.82`；打开保持比 1.0.1 略轻快（`0.415/0.375`），同时拆分为独立的「打开舒缓度」「关闭舒缓度」双滑块。
+  2. **专项优化连续打断与小组件打断**：将关闭变形期的防误触锁死延迟 `disableTapDuringMorphFromInAppViewTransitionDelay`（原厂 `0.25s`）和 `disallowAcceleratedHomeButtonPressTransitionPercentage` 归零，杜绝快速连续切换吞点击；全面补足全链路 `retargetImpulse`（开/关/大中小组件/弧线切应用/圆角/壁纸/桌面），并为小/中/大三种小组件独立调校返回弹簧与柔和过冲（`0.90/0.84/0.08s`），彻底消除小组件中途打断卡顿或塌缩感。
+
 ### 2027-01-02 经典 iOS 18 动画 v1.1.0 精调优化版（更轻快顺手 + 细节完善）
 - **小晨的反馈**：表示效果非常完美，希望能再优化一下并把速度稍微调快一点点。
 - **改动**：

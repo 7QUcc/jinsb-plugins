@@ -1,8 +1,12 @@
-// ClassicAnims v1.1.0 (经典 iOS 18 动画 - 精调优化版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
-// Restores classic iOS 16-18 graceful-yet-brisk app launch/close springs, authentic TopRow/BottomRow
-// velocity-matched return arcs, iconic wallpaper zoom (1.20x), Home Screen depth pullback (0.88x),
-// Spotlight center-zoom polish, bottom-bar dosido transitions, and silky folder/unlock springs.
-// Architecture: Zero timers, zero animation-frame hooks, zero battery drain, instant live-apply!
+// ClassicAnims v1.2.0 (经典 iOS 18 动画 - 丝滑打断精调版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// Restores:
+//  1. Brisk-yet-graceful iOS 16-18 app opening (slightly brisker than v1.0.1, never iOS 26/27's robotic rush).
+//  2. Unhurried, silky app & widget closing (reverts v1.1.0's overly fast close + softens fast-swipe velocity slam).
+//  3. Silky mid-flight interruptibility for apps AND Small/Medium/Large widgets:
+//     - Eliminates 0.25s tap lockout during close morph (zero swallowed taps on rapid app/widget switching!).
+//     - Restores authentic iOS 18 retargetImpulse across open, close, widget, arc-swipe, corner-radius & wallpaper springs.
+//     - Tunes Small/Medium/Large widget springs individually + softens widget scale overshoot for clean mid-air interrupts.
+//  4. Classic 1.20x wallpaper zoom + 0.88x Home Screen depth pullback + switcher/folder/unlock polish.
 
 let active = true;
 const safe = (where, fn) => { try { return fn(); } catch (e) { log(where + ": " + e); return null; } };
@@ -26,7 +30,7 @@ const OPEN_EDGE_SPRINGS = [
   "genieWindowedEdgeRowZoomUpSettings"
 ];
 
-// Separate TopRow vs BottomRow vs Widget zoom-down groups to match Apple's authentic iOS 18 differential arc physics
+// Close (Zoom Down): icons (TopRow / BottomRow) & Widgets (Small / Medium / Large) tuned individually!
 const CLOSE_TOP_LAY = ["homeGestureTopRowZoomDownLayoutSettings", "genieFullScreenTopRowZoomDownLayoutSettings", "iconZoomDownSettings"];
 const CLOSE_TOP_POS = ["homeGestureTopRowZoomDownPositionSettings", "genieFullScreenTopRowZoomDownPositionSettings"];
 const CLOSE_TOP_SCL = ["homeGestureTopRowZoomDownScaleSettings", "genieFullScreenTopRowZoomDownScaleSettings"];
@@ -35,20 +39,22 @@ const CLOSE_BOT_LAY = ["homeGestureBottomRowZoomDownLayoutSettings", "genieFullS
 const CLOSE_BOT_POS = ["homeGestureBottomRowZoomDownPositionSettings", "genieFullScreenBottomRowZoomDownPositionSettings"];
 const CLOSE_BOT_SCL = ["homeGestureBottomRowZoomDownScaleSettings", "genieFullScreenBottomRowZoomDownScaleSettings"];
 
-const CLOSE_WIDGET_LAY = [
-  "homeGestureSmallWidgetZoomDownLayoutSettings",
-  "homeGestureMediumWidgetZoomDownLayoutSettings",
-  "homeGestureLargeWidgetZoomDownLayoutSettings"
-];
-const CLOSE_WIDGET_POS = [
-  "homeGestureSmallWidgetZoomDownPositionSettings",
-  "homeGestureMediumWidgetZoomDownPositionSettings",
-  "homeGestureLargeWidgetZoomDownPositionSettings"
-];
-const CLOSE_WIDGET_SCL = [
-  "homeGestureSmallWidgetZoomDownScaleSettings",
-  "homeGestureMediumWidgetZoomDownScaleSettings",
-  "homeGestureLargeWidgetZoomDownScaleSettings"
+const WIDGET_SMALL_LAY  = ["homeGestureSmallWidgetZoomDownLayoutSettings", "genieFullScreenSmallWidgetZoomDownLayoutSettings"];
+const WIDGET_SMALL_POS  = ["homeGestureSmallWidgetZoomDownPositionSettings", "genieFullScreenSmallWidgetZoomDownPositionSettings"];
+const WIDGET_SMALL_SCL  = ["homeGestureSmallWidgetZoomDownScaleSettings", "genieFullScreenSmallWidgetZoomDownScaleSettings"];
+
+const WIDGET_MED_LAY    = ["homeGestureMediumWidgetZoomDownLayoutSettings", "genieFullScreenMediumWidgetZoomDownLayoutSettings"];
+const WIDGET_MED_POS    = ["homeGestureMediumWidgetZoomDownPositionSettings", "genieFullScreenMediumWidgetZoomDownPositionSettings"];
+const WIDGET_MED_SCL    = ["homeGestureMediumWidgetZoomDownScaleSettings", "genieFullScreenMediumWidgetZoomDownScaleSettings"];
+
+const WIDGET_LARGE_LAY  = ["homeGestureLargeWidgetZoomDownLayoutSettings", "genieFullScreenLargeWidgetZoomDownLayoutSettings"];
+const WIDGET_LARGE_POS  = ["homeGestureLargeWidgetZoomDownPositionSettings", "genieFullScreenLargeWidgetZoomDownPositionSettings"];
+const WIDGET_LARGE_SCL  = ["homeGestureLargeWidgetZoomDownScaleSettings", "genieFullScreenLargeWidgetZoomDownScaleSettings"];
+
+const INTERRUPT_EXTRA_SPRINGS = [
+  "arcSwipeSettings",
+  "arcSwipeSwitcherGlancingSettings",
+  "appToSwitcherCornerRadiusSettings"
 ];
 
 const SWITCHER_SPRINGS = [
@@ -83,45 +89,74 @@ const DEPTH_NUMBERS = [
   "dimmingAlphaInSwitcher"
 ];
 
+const INTERRUPT_NUMBERS = [
+  "disableTapDuringMorphFromInAppViewTransitionDelay",
+  "disallowAcceleratedHomeButtonPressTransitionPercentage",
+  "zoomDownVelocityYLayoutResponseMultiplier",
+  "zoomDownVelocityXPositionResponseMultiplier",
+  "zoomDownWidgetScaleOvershootMinimumMultiplier",
+  "zoomDownWidgetScaleOvershootMaximumMultiplier",
+  "zoomDownWidgetScaleOvershootDuration"
+];
+
 const EXTRA_CLASSIC_NUMBERS = [
   "dosidoScale",
   "dosidoScaleUpDelay",
   "homeScreenCenterZoomInitialScale"
 ];
 
-// Presets tuned directly against official iOS 18.2 SpringBoard defaults (SBFluidSwitcherAnimationSettings.m)
+const BOOL_KEYS = [
+  "allowIconZoomFromMediumWidgets",
+  "allowIconZoomFromLargeWidgets"
+];
+
+// Carefully balanced presets:
+// Default "iOS 16-18 经典优雅" keeps v1.0.1's loved silky close pace (NEVER lightning-fast!)
+// while making app opening just a touch brisker & more effortless than v1.0.1!
 const PRESETS = {
   "iOS 16-18 经典优雅": {
-    openCenter: { d: 1.06, r: 0.405, ri: 0.016 },
-    openEdge:   { d: 1.06, r: 0.365, ri: 0.016 },
-    topLay:     { d: 1.08, r: 0.39,  ri: 0.016 },
-    topPos:     { d: 0.85, r: 0.46,  ri: 0.020 },
-    topScl:     { d: 0.90, r: 0.50,  ri: 0.018 },
-    botLay:     { d: 1.08, r: 0.355, ri: 0.016 },
-    botPos:     { d: 0.86, r: 0.50,  ri: 0.020 },
-    botScl:     { d: 0.90, r: 0.50,  ri: 0.018 },
-    switcherR:  0.97,
+    openCenter: { d: 1.07, r: 0.415, ri: 0.018 },
+    openEdge:   { d: 1.07, r: 0.375, ri: 0.018 },
+    topLay:     { d: 1.08, r: 0.445, ri: 0.018 },
+    topPos:     { d: 0.87, r: 0.515, ri: 0.022 },
+    topScl:     { d: 0.93, r: 0.560, ri: 0.020 },
+    botLay:     { d: 1.08, r: 0.415, ri: 0.018 },
+    botPos:     { d: 0.87, r: 0.545, ri: 0.022 },
+    botScl:     { d: 0.93, r: 0.560, ri: 0.020 },
+    wSmallLay:  { d: 1.08, r: 0.445, ri: 0.018 },
+    wMedLay:    { d: 0.98, r: 0.395, ri: 0.018 },
+    wLargeLay:  { d: 0.98, r: 0.435, ri: 0.018 },
+    wPos:       { d: 0.88, r: 0.490, ri: 0.022 },
+    wScl:       { d: 0.96, r: 0.560, ri: 0.020 },
+    velYMult:   0.82,
+    switcherR:  1.00,
     switcherD:  null,
     hsScaleApp: 0.88,
     hsScaleSw:  0.95,
-    wpResp:     0.68,
+    wpResp:     0.72,
     wpDamp:     1.28,
-    hsResp:     0.62,
+    hsResp:     0.66,
     hsDamp:     0.88,
-    opResp:     0.32,
-    folderStiff: 365,
-    folderDamp:  38.0
+    opResp:     0.35,
+    folderStiff: 345,
+    folderDamp:  37.2
   },
   "iOS 16 极致舒缓": {
-    openCenter: { d: 1.12, r: 0.54,  ri: 0.018 },
-    openEdge:   { d: 1.12, r: 0.49,  ri: 0.018 },
-    topLay:     { d: 1.10, r: 0.50,  ri: 0.018 },
-    topPos:     { d: 0.89, r: 0.58,  ri: 0.022 },
-    topScl:     { d: 0.94, r: 0.62,  ri: 0.020 },
-    botLay:     { d: 1.10, r: 0.46,  ri: 0.018 },
-    botPos:     { d: 0.90, r: 0.62,  ri: 0.022 },
-    botScl:     { d: 0.94, r: 0.62,  ri: 0.020 },
-    switcherR:  1.14,
+    openCenter: { d: 1.12, r: 0.520, ri: 0.020 },
+    openEdge:   { d: 1.12, r: 0.470, ri: 0.020 },
+    topLay:     { d: 1.10, r: 0.510, ri: 0.020 },
+    topPos:     { d: 0.89, r: 0.590, ri: 0.024 },
+    topScl:     { d: 0.95, r: 0.630, ri: 0.022 },
+    botLay:     { d: 1.10, r: 0.475, ri: 0.020 },
+    botPos:     { d: 0.89, r: 0.620, ri: 0.024 },
+    botScl:     { d: 0.95, r: 0.630, ri: 0.022 },
+    wSmallLay:  { d: 1.10, r: 0.510, ri: 0.020 },
+    wMedLay:    { d: 1.00, r: 0.455, ri: 0.020 },
+    wLargeLay:  { d: 1.00, r: 0.495, ri: 0.020 },
+    wPos:       { d: 0.90, r: 0.560, ri: 0.024 },
+    wScl:       { d: 0.97, r: 0.630, ri: 0.022 },
+    velYMult:   0.86,
+    switcherR:  1.12,
     switcherD:  null,
     hsScaleApp: 0.86,
     hsScaleSw:  0.94,
@@ -130,18 +165,24 @@ const PRESETS = {
     hsResp:     0.78,
     hsDamp:     0.90,
     opResp:     0.42,
-    folderStiff: 255,
-    folderDamp:  33.0
+    folderStiff: 260,
+    folderDamp:  33.2
   },
   "iOS 18 原厂参数": {
-    openCenter: { d: 1.10, r: 0.40,  ri: 0.016 },
-    openEdge:   { d: 1.10, r: 0.34,  ri: 0.016 },
-    topLay:     { d: 1.10, r: 0.40,  ri: 0.016 },
-    topPos:     { d: 0.86, r: 0.48,  ri: 0.020 },
-    topScl:     { d: 0.90, r: 0.55,  ri: 0.018 },
+    openCenter: { d: 1.10, r: 0.400, ri: 0.016 },
+    openEdge:   { d: 1.10, r: 0.340, ri: 0.016 },
+    topLay:     { d: 1.10, r: 0.425, ri: 0.016 },
+    topPos:     { d: 0.86, r: 0.500, ri: 0.020 },
+    topScl:     { d: 0.92, r: 0.550, ri: 0.018 },
     botLay:     { d: 1.10, r: 0.375, ri: 0.016 },
-    botPos:     { d: 0.86, r: 0.55,  ri: 0.020 },
-    botScl:     { d: 0.90, r: 0.55,  ri: 0.018 },
+    botPos:     { d: 0.86, r: 0.550, ri: 0.020 },
+    botScl:     { d: 0.92, r: 0.550, ri: 0.018 },
+    wSmallLay:  { d: 1.10, r: 0.425, ri: 0.016 },
+    wMedLay:    { d: 0.96, r: 0.350, ri: 0.016 },
+    wLargeLay:  { d: 0.96, r: 0.400, ri: 0.016 },
+    wPos:       { d: 0.88, r: 0.450, ri: 0.020 },
+    wScl:       { d: 0.96, r: 0.540, ri: 0.018 },
+    velYMult:   0.76,
     switcherR:  1.00,
     switcherD:  null,
     hsScaleApp: 0.88,
@@ -155,25 +196,31 @@ const PRESETS = {
     folderDamp:  36.96
   },
   "柔和微弹经典": {
-    openCenter: { d: 0.88, r: 0.41,  ri: 0.014 },
-    openEdge:   { d: 0.88, r: 0.37,  ri: 0.014 },
-    topLay:     { d: 0.92, r: 0.39,  ri: 0.014 },
-    topPos:     { d: 0.82, r: 0.47,  ri: 0.018 },
-    topScl:     { d: 0.88, r: 0.50,  ri: 0.016 },
-    botLay:     { d: 0.92, r: 0.36,  ri: 0.014 },
-    botPos:     { d: 0.83, r: 0.50,  ri: 0.018 },
-    botScl:     { d: 0.88, r: 0.50,  ri: 0.016 },
-    switcherR:  0.98,
+    openCenter: { d: 0.88, r: 0.420, ri: 0.016 },
+    openEdge:   { d: 0.88, r: 0.380, ri: 0.016 },
+    topLay:     { d: 0.93, r: 0.445, ri: 0.016 },
+    topPos:     { d: 0.82, r: 0.515, ri: 0.020 },
+    topScl:     { d: 0.89, r: 0.560, ri: 0.018 },
+    botLay:     { d: 0.93, r: 0.415, ri: 0.016 },
+    botPos:     { d: 0.83, r: 0.545, ri: 0.020 },
+    botScl:     { d: 0.89, r: 0.560, ri: 0.018 },
+    wSmallLay:  { d: 0.93, r: 0.445, ri: 0.016 },
+    wMedLay:    { d: 0.90, r: 0.395, ri: 0.016 },
+    wLargeLay:  { d: 0.90, r: 0.435, ri: 0.016 },
+    wPos:       { d: 0.84, r: 0.490, ri: 0.020 },
+    wScl:       { d: 0.92, r: 0.560, ri: 0.018 },
+    velYMult:   0.82,
+    switcherR:  1.00,
     switcherD:  0.86,
     hsScaleApp: 0.88,
     hsScaleSw:  0.95,
-    wpResp:     0.68,
+    wpResp:     0.72,
     wpDamp:     1.14,
-    hsResp:     0.62,
+    hsResp:     0.66,
     hsDamp:     0.84,
-    opResp:     0.33,
-    folderStiff: 355,
-    folderDamp:  33.5
+    opResp:     0.35,
+    folderStiff: 340,
+    folderDamp:  33.0
   }
 };
 
@@ -184,8 +231,10 @@ let capturingFresh = false;
 let resetHookInstalled = false;
 const stockSprings = new Map();    // key -> { obj, d, r, ri, td, tr }
 const stockNumbers = new Map();    // key -> { host, key, val }
+const stockBools = new Map();      // key -> { host, key, val }
 const stockCA = new Map();         // key -> { obj, mass, stiffness, damping }
 const extraOpenSprings = [];       // auto-discovered iOS 27 ZoomUp springs
+const extraCloseSprings = [];      // auto-discovered iOS 27 ZoomDown / Widget springs
 
 function readSpringProps(sp) {
   const rec = { d: null, r: null, ri: null, td: null, tr: null };
@@ -230,10 +279,15 @@ function setNumProp(host, key, val) {
   try { host.call(setter, val); return true; } catch (e) { return false; }
 }
 
+function setBoolProp(host, key, val) {
+  const setter = "set" + cap(key) + ":";
+  if (!host || !host.respondsToSelector_(setter)) return false;
+  try { host.call(setter, !!val); return true; } catch (e) { return false; }
+}
+
 function installResetGuard() {
   if (resetHookInstalled || typeof hook !== "function") return;
   if (!cls("SBFluidSwitcherAnimationSettings")) return;
-  // Fires ONLY if iOS resets settings defaults (e.g., Reduce Motion / display mode change); 0 calls during animations!
   resetHookInstalled = !!hook("SBFluidSwitcherAnimationSettings", "setDefaultValues", (self, orig) => {
     orig();
     if (!active || capturingFresh) return;
@@ -255,7 +309,6 @@ function captureAll() {
     switcherSettings = root.animationSettings();
     if (!switcherSettings) return;
 
-    // Create a fresh untouched settings instance so we ALWAYS know authentic stock iOS 27 values!
     let fresh = null;
     capturingFresh = true;
     try {
@@ -268,37 +321,39 @@ function captureAll() {
     }
     const stockSrc = fresh || switcherSettings;
 
-    // Auto-discover any brand-new iOS 27 ZoomUp / Genie launch springs via PTSettings archiveDictionary
+    // Auto-discover any brand-new iOS 27 ZoomUp / ZoomDown / Genie / Widget springs via archiveDictionary
     extraOpenSprings.length = 0;
-    const extraWpKeys = [];
+    extraCloseSprings.length = 0;
     const allKnown = new Set([
       ...OPEN_CENTER_SPRINGS, ...OPEN_EDGE_SPRINGS,
       ...CLOSE_TOP_LAY, ...CLOSE_TOP_POS, ...CLOSE_TOP_SCL,
       ...CLOSE_BOT_LAY, ...CLOSE_BOT_POS, ...CLOSE_BOT_SCL,
-      ...CLOSE_WIDGET_LAY, ...CLOSE_WIDGET_POS, ...CLOSE_WIDGET_SCL,
-      ...SWITCHER_SPRINGS, ...DEPTH_SPRINGS
+      ...WIDGET_SMALL_LAY, ...WIDGET_SMALL_POS, ...WIDGET_SMALL_SCL,
+      ...WIDGET_MED_LAY, ...WIDGET_MED_POS, ...WIDGET_MED_SCL,
+      ...WIDGET_LARGE_LAY, ...WIDGET_LARGE_POS, ...WIDGET_LARGE_SCL,
+      ...INTERRUPT_EXTRA_SPRINGS, ...SWITCHER_SPRINGS, ...DEPTH_SPRINGS
     ]);
-    const knownNumSet = new Set([...DEPTH_NUMBERS, ...EXTRA_CLASSIC_NUMBERS]);
     try {
       if (switcherSettings.respondsToSelector_("archiveDictionary")) {
         const arch = switcherSettings.archiveDictionary();
         if (arch && typeof arch === "object") {
           for (const k of Object.keys(arch)) {
+            if (allKnown.has(k)) continue;
             const low = k.toLowerCase();
-            if (!allKnown.has(k) && (low.includes("zoomup") || low.includes("applaunch") || (low.includes("genie") && low.includes("up"))) && low.includes("settings")) {
-              const cand = getProp(switcherSettings, k);
-              if (cand && cand.respondsToSelector_("response") && cand.respondsToSelector_("setResponse:")) {
-                extraOpenSprings.push(k);
-                allKnown.add(k);
-              }
-            } else if (!knownNumSet.has(k) && low.includes("wallpaperscale") && !low.includes("settings")) {
-              extraWpKeys.push(k);
+            if (!low.includes("settings")) continue;
+            const isOpen = low.includes("zoomup") || low.includes("applaunch") || (low.includes("genie") && low.includes("up"));
+            const isClose = low.includes("zoomdown") || (low.includes("genie") && low.includes("down")) || (low.includes("widget") && low.includes("zoom"));
+            if (!isOpen && !isClose) continue;
+            const cand = getProp(switcherSettings, k);
+            if (cand && cand.respondsToSelector_("response") && cand.respondsToSelector_("setResponse:")) {
+              if (isOpen) extraOpenSprings.push(k);
+              else extraCloseSprings.push(k);
+              allKnown.add(k);
             }
           }
         }
       }
     } catch (e) {}
-    if (extraWpKeys.length) log("发现额外壁纸参数: " + extraWpKeys.join(", "));
 
     for (const key of allKnown) {
       const liveSp = getProp(switcherSettings, key);
@@ -309,7 +364,7 @@ function captureAll() {
       stockSprings.set(key, rec);
     }
 
-    for (const key of [...DEPTH_NUMBERS, ...EXTRA_CLASSIC_NUMBERS]) {
+    for (const key of [...DEPTH_NUMBERS, ...INTERRUPT_NUMBERS, ...EXTRA_CLASSIC_NUMBERS]) {
       const setter = "set" + cap(key) + ":";
       if (!switcherSettings.respondsToSelector_(key) || !switcherSettings.respondsToSelector_(setter)) continue;
       const raw = getProp(stockSrc, key);
@@ -318,9 +373,15 @@ function captureAll() {
         stockNumbers.set(key, { host: switcherSettings, key, val });
       }
     }
+
+    for (const key of BOOL_KEYS) {
+      const setter = "set" + cap(key) + ":";
+      if (!switcherSettings.respondsToSelector_(key) || !switcherSettings.respondsToSelector_(setter)) continue;
+      stockBools.set(key, { host: switcherSettings, key, val: !!getProp(stockSrc, key) });
+    }
   });
 
-  // 2. SBHHomeScreenDomain -> iconAnimationSettings (wallpaper scale + folder & unlock springs)
+  // 2. SBHHomeScreenDomain -> iconAnimationSettings
   safe("capHome", () => {
     const dom = cls("SBHHomeScreenDomain");
     if (!dom || !dom.respondsToSelector_("rootSettings")) return;
@@ -364,18 +425,11 @@ function captureAll() {
 
   if (stockSprings.size > 0 || stockNumbers.size > 0) {
     installResetGuard();
-    const sample = [];
-    for (const k of ["homeGestureCenterRowZoomUpSettings", "genieFullScreenCenterRowZoomUpSettings", "wallpaperScaleInApplication", "homeScreenScaleInApplication"]) {
-      if (stockSprings.has(k)) {
-        const s = stockSprings.get(k);
-        sample.push(k.replace("Settings", "") + "=" + (s.r !== null ? s.r.toFixed(2) : "?") + "/" + (s.d !== null ? s.d.toFixed(2) : "?"));
-      } else if (stockNumbers.has(k)) {
-        sample.push(k + "=" + stockNumbers.get(k).val.toFixed(2));
-      }
-    }
-    log("经典 iOS 18 动画 v1.1.0 就绪: 捕获 " + stockSprings.size + " 组弹簧 / " + stockNumbers.size + " 项参数" +
-        (extraOpenSprings.length ? " (+发现 " + extraOpenSprings.join(",") + ")" : "") +
-        (sample.length ? " | 原厂: " + sample.join(", ") : ""));
+    const extraInfo = [];
+    if (extraOpenSprings.length) extraInfo.push("开+" + extraOpenSprings.join(","));
+    if (extraCloseSprings.length) extraInfo.push("关+" + extraCloseSprings.join(","));
+    log("经典 iOS 18 动画 v1.2.0 就绪: 捕获 " + stockSprings.size + " 组弹簧 / " + stockNumbers.size + " 项参数" +
+        (extraInfo.length ? " (" + extraInfo.join(" ") + ")" : ""));
     return true;
   }
   return false;
@@ -388,6 +442,9 @@ function restoreAllStock() {
   for (const item of stockNumbers.values()) {
     setNumProp(item.host, item.key, item.val);
   }
+  for (const item of stockBools.values()) {
+    setBoolProp(item.host, item.key, item.val);
+  }
   for (const ca of stockCA.values()) {
     safe("restCA", () => {
       if (ca.obj.respondsToSelector_("setMass:")) ca.obj.setMass_(ca.mass);
@@ -399,14 +456,14 @@ function restoreAllStock() {
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
-function applySpringGroup(keys, spec, spd, lo, hi) {
+function applySpringGroup(keys, spec, spd, lo, hi, allowImpulse) {
   for (const key of keys) {
     const rec = stockSprings.get(key);
     if (!rec) continue;
     writeSpring(rec.obj, {
       d: spec.d,
       r: clamp(spec.r * spd, lo, hi),
-      ri: spec.ri
+      ri: allowImpulse ? spec.ri : (rec.ri !== null ? rec.ri : 0)
     });
   }
 }
@@ -419,23 +476,76 @@ function applyAll() {
     return;
   }
 
-  // Always reset to stock first so toggling sub-options cleanly reverts disabled groups!
   restoreAllStock();
 
   const presetName = strPref("preset", "iOS 16-18 经典优雅");
   const P = PRESETS[presetName] || PRESETS["iOS 16-18 经典优雅"];
-  const spd = clamp(numPref("speedScale", 1.0), 0.60, 1.50);
+  // Backwards-compatible fallback to old speedScale if user hasn't touched openSpeed/closeSpeed yet
+  const legacySpd = numPref("speedScale", 1.0);
+  const openSpd = clamp(pref("openSpeed") !== null && pref("openSpeed") !== undefined ? numPref("openSpeed", 1.0) : legacySpd, 0.65, 1.50);
+  const closeSpd = clamp(pref("closeSpeed") !== null && pref("closeSpeed") !== undefined ? numPref("closeSpeed", 1.0) : legacySpd, 0.65, 1.50);
+  const interruptOn = boolPref("smoothInterrupt", true);
   const wpOn = boolPref("wallpaperZoom", true);
   const wpScale = clamp(numPref("wallpaperScale", 1.20), 1.00, 1.34);
   const fullOn = boolPref("fullRestore", true);
 
   // 1. App Open (Zoom Up) springs -> brisk yet unmistakably graceful iOS 16-18 glide!
-  applySpringGroup([...OPEN_CENTER_SPRINGS, ...extraOpenSprings], P.openCenter, spd, 0.22, 0.90);
-  applySpringGroup(OPEN_EDGE_SPRINGS, P.openEdge, spd, 0.20, 0.85);
+  applySpringGroup([...OPEN_CENTER_SPRINGS, ...extraOpenSprings], P.openCenter, openSpd, 0.24, 0.90, interruptOn);
+  applySpringGroup(OPEN_EDGE_SPRINGS, P.openEdge, openSpd, 0.22, 0.85, interruptOn);
 
-  // 2. Classic Wallpaper Zoom & Home Screen Pullback Depth!
+  // 2. App & Widget Close (Zoom Down) springs -> silky, unhurried return arcs (NEVER jarring slap-shut!)
+  applySpringGroup(CLOSE_TOP_LAY, P.topLay, closeSpd, 0.26, 0.88, interruptOn);
+  applySpringGroup(CLOSE_TOP_POS, P.topPos, closeSpd, 0.30, 0.95, interruptOn);
+  applySpringGroup(CLOSE_TOP_SCL, P.topScl, closeSpd, 0.32, 0.98, interruptOn);
+
+  applySpringGroup(CLOSE_BOT_LAY, P.botLay, closeSpd, 0.25, 0.85, interruptOn);
+  applySpringGroup(CLOSE_BOT_POS, P.botPos, closeSpd, 0.30, 0.98, interruptOn);
+  applySpringGroup(CLOSE_BOT_SCL, P.botScl, closeSpd, 0.32, 0.98, interruptOn);
+
+  // Individual Small / Medium / Large Widget zoom-down springs + retargetImpulse for silky widget interrupts!
+  applySpringGroup(WIDGET_SMALL_LAY, P.wSmallLay, closeSpd, 0.26, 0.88, interruptOn);
+  applySpringGroup(WIDGET_MED_LAY,   P.wMedLay,   closeSpd, 0.24, 0.85, interruptOn);
+  applySpringGroup(WIDGET_LARGE_LAY, P.wLargeLay, closeSpd, 0.26, 0.88, interruptOn);
+  applySpringGroup([...WIDGET_SMALL_POS, ...WIDGET_MED_POS, ...WIDGET_LARGE_POS], P.wPos, closeSpd, 0.28, 0.95, interruptOn);
+  applySpringGroup([...WIDGET_SMALL_SCL, ...WIDGET_MED_SCL, ...WIDGET_LARGE_SCL], P.wScl, closeSpd, 0.32, 0.98, interruptOn);
+
+  // Any auto-discovered iOS 27 genie/widget close springs
+  for (const key of extraCloseSprings) {
+    const low = key.toLowerCase();
+    const spec = low.includes("scale") ? P.wScl : low.includes("position") ? P.wPos : P.topLay;
+    applySpringGroup([key], spec, closeSpd, 0.26, 0.96, interruptOn);
+  }
+
+  // Soften fast-swipe velocity multiplier so flicking up fast never turns closing into a jarring snap!
+  if (switcherSettings) {
+    setNumProp(switcherSettings, "zoomDownVelocityYLayoutResponseMultiplier", P.velYMult);
+    setNumProp(switcherSettings, "zoomDownVelocityXPositionResponseMultiplier", 1.20);
+  }
+
+  // 3. Interruptible Animation & Widget Interrupt Optimization!
+  if (interruptOn && switcherSettings) {
+    // Eliminate 0.25s tap-lock delay during morph so interrupting any app/widget close responds IMMEDIATELY!
+    setNumProp(switcherSettings, "disableTapDuringMorphFromInAppViewTransitionDelay", 0.0);
+    setNumProp(switcherSettings, "disallowAcceleratedHomeButtonPressTransitionPercentage", 0.0);
+
+    // Enable fluid icon zoom on medium & large widgets + refine widget scale overshoot for clean mid-air interrupts!
+    setBoolProp(switcherSettings, "allowIconZoomFromMediumWidgets", true);
+    setBoolProp(switcherSettings, "allowIconZoomFromLargeWidgets", true);
+    setNumProp(switcherSettings, "zoomDownWidgetScaleOvershootMinimumMultiplier", 0.90);
+    setNumProp(switcherSettings, "zoomDownWidgetScaleOvershootMaximumMultiplier", 0.84);
+    setNumProp(switcherSettings, "zoomDownWidgetScaleOvershootDuration", 0.08);
+
+    // Fluid retargetImpulse on arc swipe & corner-radius transition during rapid back-to-back interrupts
+    const arcSp = stockSprings.get("arcSwipeSettings");
+    if (arcSp) writeSpring(arcSp.obj, { d: 0.86, r: clamp(0.49 * openSpd, 0.28, 0.85), ri: 0.020 });
+    const corSp = stockSprings.get("appToSwitcherCornerRadiusSettings");
+    if (corSp) writeSpring(corSp.obj, { d: 0.95, r: clamp(0.46 * closeSpd, 0.26, 0.85), ri: 0.020 });
+  }
+
+  // 4. Classic Wallpaper Zoom & Home Screen Pullback Depth!
   if (wpOn && switcherSettings) {
-    const swWp = wpScale > 1.0 ? (1.0 + (wpScale - 1.0) * 0.5) : 1.0; // e.g., 1.20 -> 1.10 in switcher
+    const swWp = wpScale > 1.0 ? (1.0 + (wpScale - 1.0) * 0.5) : 1.0;
+    const avgSpd = (openSpd + closeSpd) * 0.5;
     setNumProp(switcherSettings, "wallpaperScaleInApplication", wpScale);
     setNumProp(switcherSettings, "wallpaperScaleInSwitcher", swWp);
     setNumProp(switcherSettings, "homeScreenScaleInApplication", P.hsScaleApp);
@@ -448,88 +558,74 @@ function applyAll() {
     setNumProp(switcherSettings, "dimmingAlphaInSwitcher", 0.25);
 
     const wpSp = stockSprings.get("wallpaperScaleSettings");
-    if (wpSp) writeSpring(wpSp.obj, { d: P.wpDamp, r: clamp(P.wpResp * spd, 0.40, 1.25), ri: 0.028 });
+    if (wpSp) writeSpring(wpSp.obj, { d: P.wpDamp, r: clamp(P.wpResp * avgSpd, 0.42, 1.25), ri: interruptOn ? 0.028 : 0.020 });
     const hsSp = stockSprings.get("homeScreenScaleSettings");
-    if (hsSp) writeSpring(hsSp.obj, { d: P.hsDamp, r: clamp(P.hsResp * spd, 0.38, 1.15) });
+    if (hsSp) writeSpring(hsSp.obj, { d: P.hsDamp, r: clamp(P.hsResp * avgSpd, 0.40, 1.15), ri: interruptOn ? 0.018 : 0.0 });
     const opSp = stockSprings.get("homeScreenOpacitySettings");
-    if (opSp) writeSpring(opSp.obj, { d: 1.0, r: clamp(P.opResp * spd, 0.20, 0.68) });
+    if (opSp) writeSpring(opSp.obj, { d: 1.0, r: clamp(P.opResp * avgSpd, 0.22, 0.68) });
 
     if (homeIconSettings && stockNumbers.has("home.maxAppLaunchWallpaperScale")) {
       setNumProp(homeIconSettings, "maxAppLaunchWallpaperScale", Math.max(1.10, wpScale * 0.95));
     }
   }
 
-  // 3. Full Restore: Authentic TopRow / BottomRow / Widget Return Arcs + Switcher + Dosido + Folders/Unlock
+  // 5. Switcher Cards, Bottom-Bar Swipe & Folder/Unlock Polish
   if (fullOn) {
-    applySpringGroup(CLOSE_TOP_LAY, P.topLay, spd, 0.22, 0.85);
-    applySpringGroup(CLOSE_TOP_POS, P.topPos, spd, 0.26, 0.92);
-    applySpringGroup(CLOSE_TOP_SCL, P.topScl, spd, 0.28, 0.95);
-
-    applySpringGroup(CLOSE_BOT_LAY, P.botLay, spd, 0.20, 0.82);
-    applySpringGroup(CLOSE_BOT_POS, P.botPos, spd, 0.26, 0.95);
-    applySpringGroup(CLOSE_BOT_SCL, P.botScl, spd, 0.28, 0.95);
-
-    applySpringGroup(CLOSE_WIDGET_LAY, P.topLay, spd, 0.22, 0.85);
-    applySpringGroup(CLOSE_WIDGET_POS, P.topPos, spd, 0.26, 0.92);
-    applySpringGroup(CLOSE_WIDGET_SCL, P.topScl, spd, 0.28, 0.95);
-
-    // Classic bottom-bar quick-switch depth & Spotlight center-zoom scale
+    const avgSpd = (openSpd + closeSpd) * 0.5;
     if (switcherSettings) {
       setNumProp(switcherSettings, "dosidoScale", 0.80);
       setNumProp(switcherSettings, "dosidoScaleUpDelay", 0.137);
       setNumProp(switcherSettings, "homeScreenCenterZoomInitialScale", 0.86);
     }
 
-    // Authentic iOS 18.2 Switcher & Dosido transitions
     const switcherTargets = {
-      layoutSettings: { d: P.switcherD || 0.845, r: 0.50 * P.switcherR * spd, td: 0.577, tr: 0.145 },
-      toggleAppSwitcherSettings: { d: P.switcherD || 1.0, r: 0.40 * P.switcherR * spd },
-      dosidoSettings: { d: P.switcherD || 1.0, r: 0.42 * P.switcherR * spd },
-      dosidoScaleDownSettings: { d: P.switcherD || 1.0, r: 0.315 * P.switcherR * spd },
-      dosidoScaleUpSettings: { d: P.switcherD || 1.0, r: 0.465 * P.switcherR * spd },
-      crossblurDosidoSettings: { d: P.switcherD || 1.0, r: 0.42 * P.switcherR * spd },
-      slideUpSettings: { d: P.switcherD || 1.0, r: 0.40 * P.switcherR * spd },
-      appSelectionSquishSettings: { d: 0.975, r: 0.35 * P.switcherR * spd },
-      coverSheetFlyInScaleSettings: { d: P.switcherD || 1.0, r: 0.44 * P.switcherR * spd },
-      backdropBlurSettings: { d: 1.0, r: 0.42 * P.switcherR * spd }
+      layoutSettings: { d: P.switcherD || 0.845, r: 0.515 * P.switcherR * avgSpd, ri: interruptOn ? 0.014 : 0.0, td: 0.577, tr: 0.145 },
+      toggleAppSwitcherSettings: { d: P.switcherD || 1.0, r: 0.41 * P.switcherR * avgSpd },
+      dosidoSettings: { d: P.switcherD || 1.0, r: 0.43 * P.switcherR * avgSpd, ri: interruptOn ? 0.016 : 0.0 },
+      dosidoScaleDownSettings: { d: P.switcherD || 1.0, r: 0.325 * P.switcherR * avgSpd },
+      dosidoScaleUpSettings: { d: P.switcherD || 1.0, r: 0.48 * P.switcherR * avgSpd },
+      crossblurDosidoSettings: { d: P.switcherD || 1.0, r: 0.43 * P.switcherR * avgSpd },
+      slideUpSettings: { d: P.switcherD || 1.0, r: 0.41 * P.switcherR * avgSpd },
+      appSelectionSquishSettings: { d: 0.975, r: 0.35 * P.switcherR * openSpd },
+      coverSheetFlyInScaleSettings: { d: P.switcherD || 1.0, r: 0.45 * P.switcherR * avgSpd },
+      backdropBlurSettings: { d: 1.0, r: 0.44 * P.switcherR * avgSpd }
     };
     for (const [key, tgt] of Object.entries(switcherTargets)) {
       const rec = stockSprings.get(key);
       if (!rec) continue;
       writeSpring(rec.obj, {
         d: tgt.d,
-        r: clamp(tgt.r, 0.20, 0.95),
+        r: clamp(tgt.r, 0.22, 0.95),
+        ri: tgt.ri,
         td: tgt.td,
         tr: tgt.tr
       });
     }
 
-    // Folder open/close & unlock icon fly-in (scale stiffness inversely with spd^2 so natural period scales linearly!)
-    const invSq = 1 / (spd * spd);
-    const invLin = 1 / spd;
+    const invSq = 1 / (avgSpd * avgSpd);
+    const invLin = 1 / avgSpd;
     for (const subKey of ["folderOpenSettings", "folderCloseSettings"]) {
       const ca = stockCA.get(subKey);
       if (!ca) continue;
       safe("applyFolderCA", () => {
         if (ca.obj.respondsToSelector_("setMass:")) ca.obj.setMass_(1.0);
-        ca.obj.setStiffness_(clamp(P.folderStiff * invSq, 120, 680));
-        ca.obj.setDamping_(clamp(P.folderDamp * invLin, 18, 72));
+        ca.obj.setStiffness_(clamp(P.folderStiff * invSq, 120, 650));
+        ca.obj.setDamping_(clamp(P.folderDamp * invLin, 18, 70));
       });
     }
     const unlockCA = stockCA.get("unlockSettings");
     if (unlockCA && Number.isFinite(unlockCA.stiffness) && unlockCA.stiffness > 0) {
       safe("applyUnlockCA", () => {
-        const factor = P.switcherR * spd;
+        const factor = P.switcherR * avgSpd;
         unlockCA.obj.setStiffness_(clamp(unlockCA.stiffness / (factor * factor), 80, 1200));
         unlockCA.obj.setDamping_(clamp(unlockCA.damping / factor, 14, 120));
       });
     }
   }
 
-  log("已应用「" + presetName + "」(舒缓度 " + spd.toFixed(2) + "x, 壁纸缩放=" + (wpOn ? wpScale.toFixed(2) + "x" : "原厂") + ")");
+  log("已应用「" + presetName + "」(开 " + openSpd.toFixed(2) + "x / 关 " + closeSpd.toFixed(2) + "x, 打断优化=" + (interruptOn ? "开" : "关") + ", 壁纸=" + (wpOn ? wpScale.toFixed(2) + "x" : "原厂") + ")");
 }
 
-// Ultra-safe deferred startup (0 hooks at inject time, automatic retry if domain initializes late)
 after(1.5, () => {
   if (!active) return;
   if (!captureAll()) {

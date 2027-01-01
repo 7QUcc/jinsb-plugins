@@ -1,10 +1,10 @@
 {
   "id": "com.xiaochen.classicanims",
   "name": "经典 iOS 18 动画",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "xiaochen",
   "section": "SpringBoard",
-  "description": "精调优化版：还原 iOS 16-18 优雅轻快的打开 App 动画、经典壁纸缩放与桌面景深，按上下排图标差异精调回弹弧线与多任务/文件夹手感（零后台耗电，调完实时生效）。",
+  "description": "丝滑打断精调版：回归 1.0.1 备受好评的舒缓关闭手感 + 更轻快优雅的打开动画 + 专项优化 App 与大/中/小组件连续打断不卡手 + 经典壁纸缩放（零后台耗电，实时生效）。",
   "prefs": [
     {
       "key": "preset",
@@ -19,13 +19,28 @@
       ]
     },
     {
-      "key": "speedScale",
-      "title": "动画舒缓度",
+      "key": "openSpeed",
+      "title": "打开舒缓度",
       "kind": "slider",
       "default": 1.0,
-      "min": 0.60,
+      "min": 0.65,
       "max": 1.50,
       "step": 0.05
+    },
+    {
+      "key": "closeSpeed",
+      "title": "关闭舒缓度",
+      "kind": "slider",
+      "default": 1.0,
+      "min": 0.65,
+      "max": 1.50,
+      "step": 0.05
+    },
+    {
+      "key": "smoothInterrupt",
+      "title": "优化打断与小组件打断",
+      "kind": "switch",
+      "default": true
     },
     {
       "key": "wallpaperZoom",
@@ -44,13 +59,13 @@
     },
     {
       "key": "fullRestore",
-      "title": "同步还原关闭/多任务/文件夹",
+      "title": "同步还原多任务/文件夹",
       "kind": "switch",
       "default": true
     },
     {
       "kind": "note",
-      "title": "说明：舒缓度 1.00 为精调默认（往左更快、往右更慢更柔和）；壁纸缩放 1.20 为 iOS 18 原厂标准。修改立刻生效无需重注入，关掉开关自动恢复 iOS 27 原版。"
+      "title": "说明：打开/关闭舒缓度可分开微调（1.00 为推荐，往左略快、往右更慢更优雅）；开启「优化打断」可消除切回桌面时的点按卡顿，让连续开关 App 与大中小组件打断更顺滑跟手。修改立即实时生效。"
     }
   ]
 }
