@@ -1,10 +1,10 @@
 {
   "id": "com.xiaochen.flymewindow",
   "name": "魅族自由小窗",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "xiaochen",
   "section": "Multitasking",
-  "description": "正宗魅族风右下角斜划扇形小窗菜单（按住滑到图标松手秒开，轻划停留可点选），支持四列图标宫格、贴边迷你气泡与一键上下分屏。",
+  "description": "正宗魅族风右下角扇形选应用 + 全新毛玻璃大圆角小窗（右上角清晰三图标、左下/右下角等比缩放拉大全屏、全套 120Hz 弹簧动画与贴边气泡）。",
   "prefs": [
     {
       "key": "pinnedApps",
@@ -43,25 +43,31 @@
     },
     {
       "key": "flymeStyle",
-      "title": "安卓/魅族风圆角外观与自动居中",
+      "title": "毛玻璃顶栏、右上角清晰三图标与底角缩放",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "dragToFullscreen",
+      "title": "拽底角拉大超 88% 屏宽时松手自动变真全屏",
       "kind": "switch",
       "default": true
     },
     {
       "key": "edgeBubble",
-      "title": "拖到左/右边缘或最小化时缩成贴边气泡",
+      "title": "拖到左/右边缘或点贴边按钮缩成迷你气泡",
       "kind": "switch",
       "default": true
     },
     {
       "key": "trueFullscreen",
-      "title": "点放大按钮直接切换为真全屏应用",
+      "title": "点右上角全屏图标直接切换为真全屏应用",
       "kind": "switch",
       "default": true
     },
     {
       "kind": "note",
-      "title": "操作说明：从右下角往左上斜划展开扇形，手指滑到图标放大后松手即开小窗；轻划松手可停在屏幕上直接点选；滑向「更多」可展开四列全部应用宫格。请确保同时开启 jinsb 自带的 MilkyWay。"
+      "title": "使用提示：右下角斜划展开扇形选应用；小窗顶部居中横条可拖动，右上角图标依次为【贴边气泡】【展开全屏】【关闭】；按住左下角或右下角可等比缩放，拉大松手自动变全屏。需同时开启 jinsb 自带的 MilkyWay。"
     }
   ]
 }

@@ -1,16 +1,23 @@
-// FlymeWindow v1.1.0 (魅族自由小窗) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
-// Authentic Meizu Flyme Fan Dock + 4-column App Icon Grid + MilkyWay Window Enhancer
-//
-// How App Selection works (Flyme-authentic):
-//  1. Diagonal swipe inward from bottom-right (or bottom-left) corner opens a 1/4-circle frosted Fan Dock:
-//       Outer arc (4 favorite apps) + Inner arc (5th favorite app + "More" button).
-//  2. Keep finger down and slide onto any icon -> icon enlarges with highlight ring, haptic tick, and floating name pill.
-//     Release on the icon -> launches that app in a floating window immediately!
-//  3. Slide back into the corner and release -> cancels cleanly.
-//  4. Short swipe and release in neutral area (or tap edge hint) -> Fan Dock stays open for direct tapping; tap backdrop to close.
-//  5. Pick "More" -> opens a sleek 4-column icon grid of all installed apps (with Split View & Close All pills on top).
+// FlymeWindow v1.2.0 (魅族自由小窗) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// Highlights:
+//  1. Authentic Flyme 1/4-circle frosted Fan Dock (press-slide-release OR short-swipe-tap) + 4-column App Grid.
+//  2. Complete modern visual makeover of MilkyWay windows:
+//       - 22pt continuous corners + frosted glass top bar (auto Dark/Light) + centered pill drag handle.
+//       - Hides confusing legacy 3 bare dots & awkward top-right resize dot.
+//       - Top-right 3 crystal-clear SF Symbol buttons: Dock-to-Bubble, Fullscreen, Close.
+//       - Top-left subtle mini app icon for instant identity.
+//  3. Natural Android/Flyme corner resize handles at bottom-left & bottom-right corners:
+//       - Drag inward/outward for smooth aspect-locked resizing.
+//       - Pull past 88% screen width -> haptic + blue glow border -> release for seamless true fullscreen!
+//  4. Full 120Hz CoreAnimation spring physics (CASpringAnimation) for open, close, bubble dock/restore,
+//     out-of-bounds bounce-back, fan dock fan-out, icon hover bounce, and grid drawer slide.
 
 const TAG = 0x4657494E;
+const DRESS_TAG = 884210;
+const BL_RESIZE_TAG = 884211;
+const BR_RESIZE_TAG = 884212;
+const FULLSCREEN_THRESHOLD = 0.86;
+
 let active = true;
 const safe = (where, fn) => { try { return fn(); } catch (e) { log(where + ": " + e); return null; } };
 const app = () => cls("UIApplication").sharedApplication();
@@ -21,7 +28,7 @@ const strPref = (k, d) => { const v = pref(k); return v === null || v === undefi
 const numPref = (k, d) => { const n = Number(pref(k)); return Number.isFinite(n) && n > 0 ? n : d; };
 
 if (typeof newClass !== "function") {
-  log("需要在 jinsb Log 页右上角齿轮开启 Stay without jinsb 才能运行扇形手势与面板");
+  log("需要在 jinsb Log 页右上角齿轮开启 Stay without jinsb 才能运行完整手势与美化");
 }
 
 // ---------------- Display & Geometry ----------------
@@ -95,12 +102,14 @@ function safeInsets(o) {
   return H >= 812 ? { top: 60, bottom: 34, left: 8, right: 8 } : { top: 24, bottom: 12, left: 8, right: 8 };
 }
 
-function animate(seconds, fn) {
-  const V = cls("UIView");
-  V.beginAnimations_context_(null, null);
-  V.setAnimationDuration_(seconds);
-  V.setAnimationCurve_(0);
-  try { fn(); } finally { V.commitAnimations(); }
+function orientContainer(view, W, H, o) {
+  const side = o >= 3;
+  const angle = [0, 0, Math.PI, Math.PI / 2, -Math.PI / 2][o];
+  const c = Math.cos(angle), s = Math.sin(angle);
+  view.setTransform_([1, 0, 0, 1, 0, 0]);
+  view.setBounds_([0, 0, W, H]);
+  view.setCenter_(side ? [H / 2, W / 2] : [W / 2, H / 2]);
+  view.setTransform_([c, s, -s, c, 0, 0]);
 }
 
 function haptic(style) {
@@ -111,14 +120,94 @@ function haptic(style) {
   });
 }
 
-function orientContainer(view, W, H, o) {
-  const side = o >= 3;
-  const angle = [0, 0, Math.PI, Math.PI / 2, -Math.PI / 2][o];
-  const c = Math.cos(angle), s = Math.sin(angle);
-  view.setTransform_([1, 0, 0, 1, 0, 0]);
-  view.setBounds_([0, 0, W, H]);
-  view.setCenter_(side ? [H / 2, W / 2] : [W / 2, H / 2]);
-  view.setTransform_([c, s, -s, c, 0, 0]);
+// ---------------- 120Hz CoreAnimation Spring & Timing Engine ----------------
+function springAnim(keyPath, fromVal, toVal, damping, stiffness, mass) {
+  const a = cls("CASpringAnimation").animationWithKeyPath_(keyPath);
+  if (fromVal !== null && fromVal !== undefined) a.setFromValue_(fromVal);
+  if (toVal !== null && toVal !== undefined) a.setToValue_(toVal);
+  a.setDamping_(damping || 20);
+  a.setStiffness_(stiffness || 300);
+  a.setMass_(mass || 0.9);
+  a.setInitialVelocity_(2.0);
+  const dur = Number(a.settlingDuration());
+  a.setDuration_(dur > 0.08 && dur < 1.5 ? dur : 0.42);
+  return a;
+}
+
+function basicAnim(keyPath, fromVal, toVal, duration) {
+  const a = cls("CABasicAnimation").animationWithKeyPath_(keyPath);
+  if (fromVal !== null && fromVal !== undefined) a.setFromValue_(fromVal);
+  if (toVal !== null && toVal !== undefined) a.setToValue_(toVal);
+  a.setDuration_(duration || 0.22);
+  const tf = cls("CAMediaTimingFunction").functionWithName_("easeInEaseOut");
+  if (tf) a.setTimingFunction_(tf);
+  return a;
+}
+
+function springScale(view, fromS, toS, damping, stiffness) {
+  safe("springScale", () => {
+    const l = view.layer();
+    if (!l) return;
+    l.addAnimation_forKey_(springAnim("transform.scale", fromS, toS, damping || 18, stiffness || 320, 0.85), "fw_scale");
+  });
+}
+
+function fadeLayer(view, fromA, toA, duration) {
+  safe("fadeLayer", () => {
+    view.setAlpha_(toA);
+    const l = view.layer();
+    if (l) l.addAnimation_forKey_(basicAnim("opacity", fromA, toA, duration || 0.2), "fw_fade");
+  });
+}
+
+function springMoveCenter(view, fromPt, toPt, damping, stiffness) {
+  safe("springMove", () => {
+    view.setCenter_(toPt);
+    const l = view.layer();
+    const NV = cls("NSValue");
+    if (!l || !NV) return;
+    const vFrom = NV.valueWithCGPoint_(fromPt);
+    const vTo = NV.valueWithCGPoint_(toPt);
+    l.addAnimation_forKey_(springAnim("position", vFrom, vTo, damping || 21, stiffness || 300, 0.9), "fw_pos");
+  });
+}
+
+function springMoveFrame(view, targetFrame, damping, stiffness) {
+  safe("springFrame", () => {
+    const oldF = view.frame();
+    const oldCx = Number(oldF[0]) + Number(oldF[2]) / 2;
+    const oldCy = Number(oldF[1]) + Number(oldF[3]) / 2;
+    const oldW = Math.max(1, Number(oldF[2]));
+    const newCx = Number(targetFrame[0]) + Number(targetFrame[2]) / 2;
+    const newCy = Number(targetFrame[1]) + Number(targetFrame[3]) / 2;
+    const newW = Math.max(1, Number(targetFrame[2]));
+    view.setFrame_(targetFrame);
+    if (view.respondsToSelector_("layoutSubviews")) view.layoutSubviews();
+    const l = view.layer();
+    const NV = cls("NSValue");
+    if (l && NV) {
+      l.addAnimation_forKey_(springAnim("position", NV.valueWithCGPoint_([oldCx, oldCy]), NV.valueWithCGPoint_([newCx, newCy]), damping || 22, stiffness || 290, 0.9), "fw_pos");
+      const ratio = oldW / newW;
+      if (Math.abs(ratio - 1) > 0.03 && ratio > 0.2 && ratio < 4) {
+        l.addAnimation_forKey_(springAnim("transform.scale", ratio, 1.0, damping || 22, stiffness || 290, 0.9), "fw_scale");
+      }
+    }
+  });
+}
+
+function makeSymbolImage(names, pointSize, weight) {
+  return safe("sfSymbol", () => {
+    const UIImage = cls("UIImage");
+    const Cfg = cls("UIImageSymbolConfiguration");
+    const cfg = Cfg ? Cfg.configurationWithPointSize_weight_(pointSize || 11.5, weight || 6) : null;
+    for (const n of names) {
+      let img = cfg && UIImage.respondsToSelector_("systemImageNamed:withConfiguration:")
+        ? UIImage.systemImageNamed_withConfiguration_(n, cfg)
+        : UIImage.systemImageNamed_(n);
+      if (img) return img;
+    }
+    return null;
+  });
 }
 
 // ---------------- App Discovery & Icons ----------------
@@ -251,6 +340,7 @@ function openAppInWindow(bid) {
     safe("bringToFront", () => {
       existing.setHidden_(false);
       if (existing.superview()) existing.superview().bringSubviewToFront_(existing);
+      springScale(existing, 0.94, 1.0, 16, 360);
     });
     return;
   }
@@ -295,53 +385,58 @@ function openAppInWindow(bid) {
     return;
   }
 
-  after(0.8, () => { if (active) { ensureMWHooks(); for (const w of getMWWindows()) styleMWWindow(w); } });
-  after(1.8, () => { if (active) { ensureMWHooks(); for (const w of getMWWindows()) styleMWWindow(w); } });
+  // Catch lazily-created MWWindowView on very first open and apply full Flyme makeover + spring entrance
+  for (const delay of [0.35, 0.75, 1.35, 2.1]) {
+    after(delay, () => {
+      if (!active) return;
+      ensureMWHooks();
+      for (const w of getMWWindows()) {
+        if (!isDressed(w)) {
+          dressMWWindow(w, true);
+        }
+      }
+    });
+  }
 }
 
-// ---------------- Auto Top/Bottom Split View ----------------
+// ---------------- Auto Top/Bottom Split View (with Spring Animation) ----------------
 function arrangeSplitView() {
   const wins = getMWWindows();
-  if (!wins.length) {
-    log("当前没有打开的小窗");
-    return;
-  }
+  if (!wins.length) { log("当前没有打开的小窗"); return; }
   for (const bid of [...bubbles.keys()]) restoreBubble(bid, true);
 
   const o = orientation();
   const [W, H] = screenSize();
   const ins = safeInsets(o);
-  const gap = 8;
+  const gap = 10;
   const usableX = ins.left, usableY = ins.top;
   const usableW = W - ins.left - ins.right;
   const usableH = H - ins.top - ins.bottom;
 
   haptic(1);
-  animate(0.26, () => {
-    if (o >= 3 && wins.length >= 2) {
-      const halfW = Math.floor((usableW - gap) / 2);
-      wins[0].setFrame_([usableX, usableY, halfW, usableH]);
-      wins[1].setFrame_([usableX + halfW + gap, usableY, usableW - halfW - gap, usableH]);
-      wins[0].layoutSubviews();
-      wins[1].layoutSubviews();
-    } else if (wins.length === 1) {
-      const topH = Math.floor(usableH * 0.47);
-      wins[0].setFrame_([usableX, usableY, usableW, topH]);
-      wins[0].layoutSubviews();
-    } else {
-      const halfH = Math.floor((usableH - gap) / 2);
-      const a = wins[wins.length - 2], b = wins[wins.length - 1];
-      a.setFrame_([usableX, usableY, usableW, halfH]);
-      b.setFrame_([usableX, usableY + halfH + gap, usableW, usableH - halfH - gap]);
-      a.layoutSubviews();
-      b.layoutSubviews();
-    }
-  });
+  if (o >= 3 && wins.length >= 2) {
+    const halfW = Math.floor((usableW - gap) / 2);
+    springMoveFrame(wins[0], [usableX, usableY, halfW, usableH], 22, 300);
+    springMoveFrame(wins[1], [usableX + halfW + gap, usableY, usableW - halfW - gap, usableH], 22, 300);
+  } else if (wins.length === 1) {
+    const topH = Math.floor(usableH * 0.47);
+    springMoveFrame(wins[0], [usableX, usableY, usableW, topH], 22, 300);
+  } else {
+    const halfH = Math.floor((usableH - gap) / 2);
+    const a = wins[wins.length - 2], b = wins[wins.length - 1];
+    springMoveFrame(a, [usableX, usableY, usableW, halfH], 22, 300);
+    springMoveFrame(b, [usableX, usableY + halfH + gap, usableW, usableH - halfH - gap], 22, 300);
+  }
 }
 
-// ---------------- Android / Flyme Window Styling & Edge Bubbles ----------------
+// ============================================================
+// Modern Flyme Window Makeover + Top-Right 3 SF Buttons +
+// Bottom-Left & Bottom-Right Aspect Resize + 120Hz Animations
+// ============================================================
 const bubbles = new Map();
-let BubbleHandler = null, bubbleTargetObj = null;
+const closingSet = new Set();
+let WinCtrlCls = null, winCtrl = null;
+let resizeState = null; // { mw, corner, startX, startY, startF, titleH, aspect, hitFull }
 
 function defaultSizeRatio() {
   const s = strPref("windowSize", "中 (68%)");
@@ -350,46 +445,413 @@ function defaultSizeRatio() {
   return 0.68;
 }
 
-function styleMWWindow(w) {
-  if (!w || !boolPref("flymeStyle", true)) return;
-  safe("styleMW", () => {
-    const layer = w.layer();
-    if (layer) {
-      layer.setCornerRadius_(18);
-      layer.setBorderWidth_(0.8);
-      layer.setBorderColor_(rgba(1, 1, 1, 0.25).CGColor());
+function isDressed(w) {
+  return safe("isDressed", () => !!(w && w.viewWithTag_(DRESS_TAG))) === true;
+}
+
+function ownerMWWindow(view) {
+  return safe("ownerMW", () => {
+    const WV = cls("MWWindowView");
+    if (!WV) return null;
+    let cur = view;
+    for (let i = 0; i < 8 && cur; i++) {
+      if (cur.isKindOfClass_(WV)) return cur;
+      cur = cur.superview();
     }
-    const bar = w.titleBar();
-    if (bar) {
-      bar.setBackgroundColor_(rgba(0.11, 0.11, 0.13, 0.88));
-      const PILL_TAG = 918273;
-      if (!bar.viewWithTag_(PILL_TAG)) {
-        const bf = bar.bounds();
-        const bw = Number(bf[2]) || 240, bh = Number(bf[3]) || 24;
-        const pill = cls("UIView").alloc().initWithFrame_([Math.round(bw / 2 - 20), Math.round(bh / 2 - 2), 40, 4]);
-        pill.setTag_(PILL_TAG);
-        pill.setBackgroundColor_(rgba(1, 1, 1, 0.55));
-        pill.layer().setCornerRadius_(2);
-        pill.setAutoresizingMask_(1 | 4);
-        pill.setUserInteractionEnabled_(false);
-        bar.addSubview_(pill);
-      }
-      const lbl = w.titleLabel();
-      if (lbl) lbl.setAlpha_(0.0);
+    return null;
+  });
+}
+
+function animateCloseWindow(w) {
+  if (!w) return;
+  const bid = safe("cBid", () => String(w.bundleIdentifier() || "")) || "win";
+  if (closingSet.has(bid)) return;
+  closingSet.add(bid);
+  haptic(0);
+  removeBubble(bid);
+
+  safe("animClose", () => {
+    const l = w.layer();
+    if (l) {
+      l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.72, 0.18), "fw_close_s");
+      l.addAnimation_forKey_(basicAnim("opacity", 1.0, 0.0, 0.17), "fw_close_o");
+    }
+    w.setAlpha_(0);
+  });
+
+  after(0.18, () => {
+    closingSet.delete(bid);
+    safe("doClose", () => w.closeButtonAction_(null));
+  });
+}
+
+function animateExpandToFullscreen(w) {
+  if (!w) return;
+  const bid = safe("fBid", () => String(w.bundleIdentifier() || ""));
+  if (!bid) return;
+  if (closingSet.has(bid)) return;
+  closingSet.add(bid);
+  haptic(1);
+  removeBubble(bid);
+
+  safe("animFull", () => {
+    const [W, H] = screenSize();
+    springMoveFrame(w, [0, 0, W, H], 24, 340);
+    fadeLayer(w, 1.0, 0.0, 0.22);
+    app().launchApplicationWithIdentifier_suspended_(bid, false);
+  });
+
+  after(0.24, () => {
+    closingSet.delete(bid);
+    safe("closeAfterFull", () => w.closeButtonAction_(null));
+  });
+}
+
+function makeTopIconButton(frame, symNames, tintCol, bgCol, target, action) {
+  const b = cls("UIButton").buttonWithType_(0);
+  b.setFrame_(frame);
+  b.setAutoresizingMask_(1); // flexible left margin -> anchored to top-right
+  b.setBackgroundColor_(bgCol);
+  b.setClipsToBounds_(true);
+  b.layer().setCornerRadius_(Math.min(frame[2], frame[3]) / 2);
+
+  const img = makeSymbolImage(symNames, 10.5, 6);
+  if (img) {
+    b.setImage_forState_(img, 0);
+    b.setTintColor_(tintCol);
+  } else {
+    // Crisp unicode fallback if an SF symbol name isn't present
+    const fb = symNames[0].includes("xmark") ? "×" : symNames[0].includes("arrow.up") ? "⤢" : "−";
+    b.setTitle_forState_(fb, 0);
+    b.setTitleColor_forState_(tintCol, 0);
+    b.titleLabel().setFont_(cls("UIFont").boldSystemFontOfSize_(12));
+  }
+  b.addTarget_action_forControlEvents_(target, action, 64);
+  return b;
+}
+
+function makeCornerHandle(wFrame, isRight, target) {
+  const W = Number(wFrame[2]) || 240, H = Number(wFrame[3]) || 420;
+  const hs = 36; // generous invisible 36x36 touch zone
+  const x = isRight ? (W - hs) : 0;
+  const y = H - hs;
+  const h = cls("UIView").alloc().initWithFrame_([x, y, hs, hs]);
+  h.setTag_(isRight ? BR_RESIZE_TAG : BL_RESIZE_TAG);
+  h.setBackgroundColor_(color("clearColor"));
+  h.setAutoresizingMask_(isRight ? (1 | 8) : (4 | 8)); // lock to bottom-right or bottom-left
+
+  // Sleek curved corner indicator arc (two soft rounded bars forming a subtle L arc)
+  const barCol = rgba(1, 1, 1, 0.52);
+  const borderCol = rgba(0, 0, 0, 0.22).CGColor();
+  const hBar = cls("UIView").alloc().initWithFrame_(isRight ? [hs - 19, hs - 6.5, 14, 3.5] : [5, hs - 6.5, 14, 3.5]);
+  hBar.setTag_(901);
+  hBar.setBackgroundColor_(barCol);
+  hBar.layer().setCornerRadius_(1.75);
+  hBar.layer().setBorderWidth_(0.4);
+  hBar.layer().setBorderColor_(borderCol);
+  hBar.setUserInteractionEnabled_(false);
+  h.addSubview_(hBar);
+
+  const vBar = cls("UIView").alloc().initWithFrame_(isRight ? [hs - 6.5, hs - 19, 3.5, 14] : [3, hs - 19, 3.5, 14]);
+  vBar.setTag_(902);
+  vBar.setBackgroundColor_(barCol);
+  vBar.layer().setCornerRadius_(1.75);
+  vBar.layer().setBorderWidth_(0.4);
+  vBar.layer().setBorderColor_(borderCol);
+  vBar.setUserInteractionEnabled_(false);
+  h.addSubview_(vBar);
+
+  const pan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(target, isRight ? "fw_resizeBR:" : "fw_resizeBL:");
+  pan.setMaximumNumberOfTouches_(1);
+  h.addGestureRecognizer_(pan);
+  return h;
+}
+
+function setCornerGlow(mw, glowing) {
+  safe("glow", () => {
+    const l = mw.layer();
+    if (!l) return;
+    if (glowing) {
+      l.setBorderWidth_(2.4);
+      l.setBorderColor_(rgba(0.22, 0.60, 1.0, 0.98).CGColor());
+    } else {
+      l.setBorderWidth_(1.0);
+      l.setBorderColor_(rgba(1, 1, 1, 0.30).CGColor());
     }
   });
 }
 
-function positionNewWindow(w) {
+function handleCornerResize(g, isRight) {
+  const handle = g.view();
+  const mw = ownerMWWindow(handle);
+  if (!mw) return;
+  const st = Number(g.state());
+  const parent = mw.superview();
+  if (!parent) return;
+
+  const [W, H] = screenSize();
+  const o = orientation();
+  const ins = safeInsets(o);
+
+  if (st === 1) {
+    const f = mw.frame();
+    const bar = mw.titleBar();
+    const titleH = bar ? Number(bar.bounds()[3]) || 24 : 24;
+    const pt = g.locationInView_(parent);
+    const curW = Math.max(100, Number(f[2]));
+    const curH = Math.max(140, Number(f[3]) - titleH);
+    const screenAspect = H / W;
+    // Keep clean aspect ratio (prefer screen aspect so app never looks squished)
+    const aspect = (curH / curW > 0.45 && curH / curW < 2.6) ? (curH / curW) : screenAspect;
+    resizeState = {
+      mw, isRight,
+      startPt: [Number(pt[0]), Number(pt[1])],
+      startF: [Number(f[0]), Number(f[1]), Number(f[2]), Number(f[3])],
+      titleH, aspect, hitFull: false
+    };
+    parent.bringSubviewToFront_(mw);
+    haptic(0);
+    // Highlight dragged corner
+    const b1 = handle.viewWithTag_(901), b2 = handle.viewWithTag_(902);
+    if (b1) b1.setBackgroundColor_(color("systemBlueColor"));
+    if (b2) b2.setBackgroundColor_(color("systemBlueColor"));
+  } else if (st === 2 && resizeState && resizeState.mw.isEqual_(mw)) {
+    const pt = g.locationInView_(parent);
+    const dx = Number(pt[0]) - resizeState.startPt[0];
+    const dy = Number(pt[1]) - resizeState.startPt[1];
+    // 1:1 direct finger tracking: follow whichever axis (horizontal or vertical) moved further so the corner never lags behind your finger!
+    const hDelta = isRight ? dx : -dx;
+    const vDelta = dy / resizeState.aspect;
+    const deltaW = Math.abs(hDelta) >= Math.abs(vDelta) ? hDelta : vDelta;
+
+    const minW = Math.round(W * 0.48);
+    const maxW = Math.round(W * 0.94);
+    const maxH = H - ins.top - ins.bottom + 8;
+
+    let newW = Math.max(minW, Math.min(maxW, Math.round(resizeState.startF[2] + deltaW)));
+    let newH = Math.round(resizeState.titleH + newW * resizeState.aspect);
+    if (newH > maxH) {
+      newH = maxH;
+      newW = Math.max(minW, Math.round((newH - resizeState.titleH) / resizeState.aspect));
+    }
+
+    let newX = isRight ? resizeState.startF[0] : (resizeState.startF[0] + resizeState.startF[2] - newW);
+    let newY = resizeState.startF[1];
+    // Keep window comfortably inside horizontal screen bounds while expanding
+    if (newX < 4) newX = 4;
+    if (newX + newW > W - 4) newX = Math.max(4, W - newW - 4);
+    if (newY + newH > H - 6) newY = Math.max(ins.top, H - newH - 6);
+
+    mw.setFrame_([newX, newY, newW, newH]);
+    mw.layoutSubviews();
+
+    const shouldFull = boolPref("dragToFullscreen", true) && (newW >= W * FULLSCREEN_THRESHOLD || newH >= maxH - 12);
+    if (shouldFull !== resizeState.hitFull) {
+      resizeState.hitFull = shouldFull;
+      setCornerGlow(mw, shouldFull);
+      if (shouldFull) haptic(1);
+    }
+  } else if ((st === 3 || st === 4) && resizeState && resizeState.mw.isEqual_(mw)) {
+    const b1 = handle.viewWithTag_(901), b2 = handle.viewWithTag_(902);
+    if (b1) b1.setBackgroundColor_(rgba(1, 1, 1, 0.52));
+    if (b2) b2.setBackgroundColor_(rgba(1, 1, 1, 0.52));
+    const triggerFull = resizeState.hitFull && boolPref("dragToFullscreen", true);
+    resizeState = null;
+    setCornerGlow(mw, false);
+
+    if (triggerFull) {
+      animateExpandToFullscreen(mw);
+    } else {
+      // Gentle spring settle back into safe area if needed
+      clampWindowIntoSafeArea(mw);
+    }
+  }
+}
+
+function clampWindowIntoSafeArea(mw) {
+  safe("clampSafe", () => {
+    const o = orientation();
+    const [W, H] = screenSize();
+    const ins = safeInsets(o);
+    const f = mw.frame();
+    let x = Number(f[0]), y = Number(f[1]), w = Number(f[2]), h = Number(f[3]);
+    let nx = x, ny = y;
+    const minVisible = 64;
+    if (nx < -w + minVisible) nx = 8;
+    if (nx > W - minVisible) nx = W - w - 8;
+    if (ny < ins.top) ny = ins.top + 4; // never stuck behind Dynamic Island!
+    if (ny > H - ins.bottom - 44) ny = Math.max(ins.top + 4, H - ins.bottom - 68);
+    if (Math.abs(nx - x) > 1 || Math.abs(ny - y) > 1) {
+      springMoveCenter(mw, [x + w / 2, y + h / 2], [nx + w / 2, ny + h / 2], 20, 310);
+    }
+  });
+}
+
+function ensureWinCtrl() {
+  if (winCtrl || typeof newClass !== "function") return;
+  WinCtrlCls = newClass("FWWindowChromeController", "NSObject", {
+    "fw_btnBubble:": ["v24@0:8@16", (self, orig, btn) => {
+      const mw = ownerMWWindow(btn);
+      if (!mw) return;
+      haptic(0);
+      if (boolPref("edgeBubble", true)) dockToBubble(mw);
+      else safe("origMin", () => mw.minButtonAction_(null));
+    }],
+    "fw_btnFull:": ["v24@0:8@16", (self, orig, btn) => {
+      const mw = ownerMWWindow(btn);
+      if (!mw) return;
+      if (boolPref("trueFullscreen", true)) animateExpandToFullscreen(mw);
+      else {
+        const [W, H] = screenSize();
+        springMoveFrame(mw, [0, 0, W, H], 22, 300);
+      }
+    }],
+    "fw_btnClose:": ["v24@0:8@16", (self, orig, btn) => {
+      const mw = ownerMWWindow(btn);
+      if (mw) animateCloseWindow(mw);
+    }],
+    "fw_resizeBL:": ["v24@0:8@16", (self, orig, g) => handleCornerResize(g, false)],
+    "fw_resizeBR:": ["v24@0:8@16", (self, orig, g) => handleCornerResize(g, true)]
+  });
+  winCtrl = WinCtrlCls.alloc().init();
+}
+
+function dressMWWindow(w, animateEntrance) {
   if (!w || !boolPref("flymeStyle", true)) return;
-  safe("positionMW", () => {
+  ensureWinCtrl();
+  if (!winCtrl) return;
+
+  safe("dressMW", () => {
+    const already = isDressed(w);
+
+    // 1. Position new window FIRST so bar.bounds() and w.bounds() match exact final geometry before adding autoresizing subviews!
+    if (animateEntrance && !already) {
+      positionAndPopWindow(w);
+    }
+
+    // 2. Modern continuous rounded corners & crisp glass border
+    const layer = w.layer();
+    if (layer) {
+      layer.setCornerRadius_(22);
+      if (layer.respondsToSelector_("setCornerCurve:")) layer.setCornerCurve_("continuous");
+      layer.setBorderWidth_(1.0);
+      layer.setBorderColor_(rgba(1, 1, 1, 0.30).CGColor());
+    }
+
+    // 3. Replace legacy ugly title bar & 4 cryptic dots with sleek frosted bar + top-right 3 SF buttons
+    const bar = w.titleBar();
+    if (bar && !already) {
+      bar.setBackgroundColor_(color("clearColor"));
+      bar.setClipsToBounds_(true);
+
+      // Hide all 4 confusing legacy dots + legacy title text
+      for (const prop of ["closeButton", "minButton", "maxButton", "sizeChanger", "titleLabel"]) {
+        try {
+          const old = w[prop]();
+          if (old) {
+            old.setHidden_(true);
+            old.setAlpha_(0);
+            old.setUserInteractionEnabled_(false);
+          }
+        } catch (e) {}
+      }
+
+      const bf = bar.bounds();
+      const bw = Number(bf[2]) || Number(w.bounds()[2]) || 260;
+      const bh = Number(bf[3]) || 24;
+
+      const chrome = cls("UIView").alloc().initWithFrame_([0, 0, bw, bh]);
+      chrome.setTag_(DRESS_TAG);
+      chrome.setAutoresizingMask_(18);
+      chrome.setBackgroundColor_(color("clearColor"));
+
+      // System frosted glass bar background (auto Light/Dark)
+      const blur = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(10));
+      blur.setFrame_([0, 0, bw, bh]);
+      blur.setAutoresizingMask_(18);
+      blur.setUserInteractionEnabled_(false);
+      chrome.addSubview_(blur);
+
+      // Subtle hairline divider under top bar
+      const sep = cls("UIView").alloc().initWithFrame_([0, bh - 0.5, bw, 0.5]);
+      sep.setAutoresizingMask_(2 | 8);
+      sep.setBackgroundColor_(rgba(0.5, 0.5, 0.55, 0.25));
+      sep.setUserInteractionEnabled_(false);
+      chrome.addSubview_(sep);
+
+      // Top-left subtle mini app icon
+      const bid = safe("wBid", () => String(w.bundleIdentifier() || ""));
+      const appImg = getAppIcon(bid);
+      if (appImg) {
+        const iconS = Math.max(14, Math.min(18, bh - 6));
+        const iv = cls("UIImageView").alloc().initWithFrame_([12, Math.round((bh - iconS) / 2), iconS, iconS]);
+        iv.setImage_(appImg);
+        iv.setContentMode_(1);
+        iv.setClipsToBounds_(true);
+        iv.layer().setCornerRadius_(4.5);
+        iv.setAutoresizingMask_(4);
+        iv.setUserInteractionEnabled_(false);
+        chrome.addSubview_(iv);
+      }
+
+      // Centered Flyme pill drag handle
+      const pillW = 28, pillH = 4;
+      const pill = cls("UIView").alloc().initWithFrame_([Math.round((bw - pillW) / 2), Math.round((bh - pillH) / 2), pillW, pillH]);
+      pill.setBackgroundColor_(color("tertiaryLabelColor"));
+      pill.layer().setCornerRadius_(2);
+      pill.setAutoresizingMask_(1 | 4);
+      pill.setUserInteractionEnabled_(false);
+      chrome.addSubview_(pill);
+
+      // Top-right 3 crystal-clear SF Symbol buttons: [Bubble] [Fullscreen] [Close]
+      const btnS = Math.max(18, Math.min(20, bh - 4));
+      const btnY = Math.round((bh - btnS) / 2);
+      const gap = 6;
+      const rightPad = 9;
+      const xClose = bw - rightPad - btnS;
+      const xFull = xClose - gap - btnS;
+      const xBubble = xFull - gap - btnS;
+
+      const softBg = rgba(0.5, 0.5, 0.55, 0.20);
+      const redBg = rgba(1.0, 0.27, 0.23, 0.20);
+
+      chrome.addSubview_(makeTopIconButton(
+        [xBubble, btnY, btnS, btnS],
+        ["pip.enter", "minus", "arrow.down.right.and.arrow.up.left"],
+        color("labelColor"), softBg, winCtrl, "fw_btnBubble:"
+      ));
+      chrome.addSubview_(makeTopIconButton(
+        [xFull, btnY, btnS, btnS],
+        ["arrow.up.left.and.arrow.down.right", "plus"],
+        color("labelColor"), softBg, winCtrl, "fw_btnFull:"
+      ));
+      chrome.addSubview_(makeTopIconButton(
+        [xClose, btnY, btnS, btnS],
+        ["xmark"],
+        color("systemRedColor"), redBg, winCtrl, "fw_btnClose:"
+      ));
+
+      bar.addSubview_(chrome);
+    }
+
+    // 4. Add bottom-left & bottom-right natural aspect-locked resize handles using exact w.bounds()
+    if (!w.viewWithTag_(BR_RESIZE_TAG)) {
+      const wb = w.bounds();
+      w.addSubview_(makeCornerHandle(wb, false, winCtrl));
+      w.addSubview_(makeCornerHandle(wb, true, winCtrl));
+    }
+  });
+}
+
+function positionAndPopWindow(w) {
+  safe("posPop", () => {
     const o = orientation();
     const [W, H] = screenSize();
     const ins = safeInsets(o);
     const ratio = defaultSizeRatio();
     const cur = w.frame();
     const cw = Number(cur[2]) || 200, ch = Number(cur[3]) || 360;
-    const aspect = cw > 10 && ch > 10 ? ch / cw : (H / W);
+    const aspect = (cw > 10 && ch > 10) ? (ch / cw) : (H / W);
     let targetW = Math.round(W * ratio);
     let targetH = Math.round(targetW * aspect);
     const maxH = H - ins.top - ins.bottom - 24;
@@ -401,12 +863,18 @@ function positionNewWindow(w) {
     const offset = (existingCount % 3) * 18;
     const x = Math.max(ins.left, Math.min(W - targetW - ins.right, Math.round((W - targetW) / 2) + offset));
     const y = Math.min(H - targetH - ins.bottom, ins.top + 14 + offset);
-    animate(0.22, () => {
-      w.setFrame_([x, y, targetW, targetH]);
-      w.layoutSubviews();
-    });
+
+    w.setFrame_([x, y, targetW, targetH]);
+    w.layoutSubviews();
+
+    // 120Hz elastic spring pop-in!
+    fadeLayer(w, 0.0, 1.0, 0.22);
+    springScale(w, 0.66, 1.0, 17, 310);
   });
 }
+
+// ---------------- Edge Floating Mini Bubbles (with Spring Animations) ----------------
+let BubbleHandler = null, bubbleTargetObj = null;
 
 function ensureBubbleHandler() {
   if (BubbleHandler || typeof newClass !== "function") return;
@@ -459,7 +927,8 @@ function ensureBubbleHandler() {
         info.side = (newX + size / 2) < W / 2 ? 0 : 1;
         const snapX = info.side === 0 ? 4 : W - size - 4;
         const clampY = Math.max(ins.top + 8, Math.min(H - ins.bottom - size - 8, newY));
-        animate(0.22, () => info.win.setFrame_(toFixedRect([snapX, clampY, size, size], o)));
+        const targetFixed = toFixedRect([snapX, clampY, size, size], o);
+        springMoveFrame(info.win, targetFixed, 20, 320);
       }
     }]
   });
@@ -486,6 +955,15 @@ function dockToBubble(mw, preferredSide) {
     const y = Math.max(ins.top + 18, Math.min(H - ins.bottom - size - 18, Math.round(Number(savedFrame[1]) || (ins.top + 80)) + idx * 62));
     const x = side === 0 ? 4 : W - size - 4;
 
+    // Animate window shrinking smoothly toward the edge bubble
+    const l = mw.layer();
+    const NV = cls("NSValue");
+    if (l && NV) {
+      l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.28, 0.20), "fw_dock_s");
+      l.addAnimation_forKey_(basicAnim("position", NV.valueWithCGPoint_([cx, Number(savedFrame[1]) + Number(savedFrame[3]) / 2]), NV.valueWithCGPoint_([x + size / 2, y + size / 2]), 0.20), "fw_dock_p");
+      l.addAnimation_forKey_(basicAnim("opacity", 1.0, 0.0, 0.18), "fw_dock_o");
+    }
+
     const bWin = cls("UIWindow").alloc().initWithWindowScene_(scene);
     bWin.setWindowLevel_(1095);
     bWin.setTag_(TAG + 2);
@@ -495,9 +973,10 @@ function dockToBubble(mw, preferredSide) {
     const box = cls("UIView").alloc().initWithFrame_([0, 0, size, size]);
     box.setAutoresizingMask_(18);
     box.setClipsToBounds_(true);
-    box.layer().setCornerRadius_(16);
+    box.layer().setCornerRadius_(17);
+    if (box.layer().respondsToSelector_("setCornerCurve:")) box.layer().setCornerCurve_("continuous");
     box.layer().setBorderWidth_(1.2);
-    box.layer().setBorderColor_(rgba(1, 1, 1, 0.35).CGColor());
+    box.layer().setBorderColor_(rgba(1, 1, 1, 0.36).CGColor());
 
     const blur = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
     blur.setFrame_([0, 0, size, size]);
@@ -506,11 +985,11 @@ function dockToBubble(mw, preferredSide) {
 
     const img = getAppIcon(bid);
     if (img) {
-      const iv = cls("UIImageView").alloc().initWithFrame_([7, 7, size - 14, size - 14]);
+      const iv = cls("UIImageView").alloc().initWithFrame_([6, 6, size - 12, size - 12]);
       iv.setImage_(img);
       iv.setContentMode_(1);
       iv.setClipsToBounds_(true);
-      iv.layer().setCornerRadius_(10);
+      iv.layer().setCornerRadius_(11);
       box.addSubview_(iv);
     } else {
       const lb = cls("UILabel").alloc().initWithFrame_([4, 4, size - 8, size - 8]);
@@ -526,10 +1005,18 @@ function dockToBubble(mw, preferredSide) {
     box.addGestureRecognizer_(cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(bubbleTargetObj, "fw_bubblePan:"));
 
     bWin.addSubview_(box);
-    bWin.setHidden_(false);
-    mw.setHidden_(true);
-    bubbles.set(bid, { win: bWin, view: box, mw, savedFrame, side });
+    bubbles.set(bid, { win: bWin, view: box, mw, savedFrame, side, pos: [x + size / 2, y + size / 2] });
     haptic(0);
+
+    after(0.16, () => {
+      if (!bubbles.has(bid)) return;
+      safe("showBubble", () => {
+        mw.setHidden_(true);
+        bWin.setHidden_(false);
+        fadeLayer(box, 0.0, 1.0, 0.18);
+        springScale(box, 0.35, 1.0, 15, 360);
+      });
+    });
   });
 }
 
@@ -545,29 +1032,35 @@ function restoreBubble(bid, silent) {
   if (!info) return;
   safe("restoreBubble", () => {
     const mw = info.mw;
+    const fromPos = info.pos;
     if (info.win) info.win.setHidden_(true);
     bubbles.delete(bid);
     if (!mw) return;
-    mw.setHidden_(false);
+
     const o = orientation();
     const [W, H] = screenSize();
     const ins = safeInsets(o);
     let [x, y, w, h] = info.savedFrame || [40, ins.top + 20, Math.round(W * 0.68), Math.round(H * 0.52)];
     x = Math.max(ins.left, Math.min(W - w - ins.right, x));
     y = Math.max(ins.top + 6, Math.min(H - h - ins.bottom, y));
-    if (silent) {
-      mw.setFrame_([x, y, w, h]);
-      mw.layoutSubviews();
-    } else {
-      animate(0.22, () => { mw.setFrame_([x, y, w, h]); mw.layoutSubviews(); });
-    }
+
+    mw.setAlpha_(1);
+    mw.setHidden_(false);
+    mw.setFrame_([x, y, w, h]);
+    mw.layoutSubviews();
     if (mw.superview()) mw.superview().bringSubviewToFront_(mw);
+
+    if (!silent) {
+      fadeLayer(mw, 0.0, 1.0, 0.20);
+      springScale(mw, 0.35, 1.0, 18, 310);
+      if (fromPos) springMoveCenter(mw, fromPos, [x + w / 2, y + h / 2], 19, 300);
+    }
   });
 }
 
 function closeAllWindows() {
   for (const bid of [...bubbles.keys()]) removeBubble(bid);
-  for (const w of getMWWindows()) safe("closeAll", () => w.closeButtonAction_(null));
+  for (const w of getMWWindows()) animateCloseWindow(w);
   haptic(1);
 }
 
@@ -580,22 +1073,27 @@ function ensureMWHooks() {
   const okInit = hook("MWWindowView", "initWithContentView:identifier:scene:", (self, orig, cv, bid, sc) => {
     const res = orig();
     if (active && res) {
-      after(0.12, () => { if (active) { styleMWWindow(res); positionNewWindow(res); } });
+      after(0.10, () => { if (active) dressMWWindow(res, true); });
     }
     return res;
   });
 
   hook("MWWindowView", "titleBarPanAction:", (self, orig, g) => {
     orig();
-    if (!active || !boolPref("edgeBubble", true)) return;
+    if (!active) return;
     const st = Number(g.state());
     if (st !== 3 && st !== 4) return;
-    safe("panEndDock", () => {
+    safe("panEnd", () => {
       const [W] = screenSize();
       const f = self.frame();
       const x = Number(f[0]), w = Number(f[2]), cx = x + w / 2;
-      if (cx < 62 || x < -w * 0.32) dockToBubble(self, 0);
-      else if (cx > W - 62 || x + w > W + w * 0.32) dockToBubble(self, 1);
+      if (boolPref("edgeBubble", true) && (cx < 62 || x < -w * 0.32)) {
+        dockToBubble(self, 0);
+      } else if (boolPref("edgeBubble", true) && (cx > W - 62 || x + w > W + w * 0.32)) {
+        dockToBubble(self, 1);
+      } else {
+        clampWindowIntoSafeArea(self);
+      }
     });
   });
 
@@ -609,14 +1107,8 @@ function ensureMWHooks() {
 
   hook("MWWindowView", "maxButtonAction:", (self, orig, sender) => {
     if (active && boolPref("trueFullscreen", true)) {
-      const bid = safe("maxBid", () => String(self.bundleIdentifier() || ""));
-      if (bid) {
-        haptic(1);
-        removeBubble(bid);
-        safe("launchFull", () => app().launchApplicationWithIdentifier_suspended_(bid, false));
-        after(0.18, () => safe("closeAfterMax", () => self.closeButtonAction_(null)));
-        return;
-      }
+      animateExpandToFullscreen(self);
+      return;
     }
     orig();
   });
@@ -629,18 +1121,14 @@ function ensureMWHooks() {
 
   mwHooksInstalled = !!okInit;
   if (mwHooksInstalled) {
-    for (const w of getMWWindows()) styleMWWindow(w);
+    for (const w of getMWWindows()) dressMWWindow(w, false);
   }
   return mwHooksInstalled;
 }
 
 // ============================================================
-// Authentic Flyme Fan Dock (双圈扇形小窗菜单)
+// Authentic Flyme Fan Dock (双圈扇形小窗菜单 + 120Hz 弹簧动效)
 // ============================================================
-// Layout around corner anchor (cx, cy):
-//   Outer arc (radius 186): 4 favorite apps at angles -102, -124, -146, -168 deg (right corner)
-//   Inner arc (radius 112): 5th favorite app at -118 deg, "More" button at -152 deg
-//   Mirrored cleanly when triggered from bottom-left corner.
 const FAN_SLOTS_RIGHT = [
   { r: 186, deg: -102 },
   { r: 186, deg: -124 },
@@ -654,7 +1142,7 @@ const FAN_BG_RADIUS = 232;
 
 let FanHandlerCls = null, fanHandler = null;
 let fanWin = null, fanRoot = null, fanDisc = null, fanPill = null, fanPillLbl = null;
-let fanOpen = false, fanSide = 1; // 1 = right, 0 = left
+let fanOpen = false, fanSide = 1;
 let fanAnchor = [390, 846], fanItems = [], fanSelected = -1;
 
 function fanSlotCenter(slotIdx, anchor, side) {
@@ -692,7 +1180,6 @@ function ensureFanUI(scene) {
   fanRoot.addGestureRecognizer_(cls("UITapGestureRecognizer").alloc().initWithTarget_action_(fanHandler, "fw_fanBgTap:"));
   fanWin.addSubview_(fanRoot);
 
-  // Quarter-circle frosted glass fan disc (a large circle centered at the screen corner)
   const d = FAN_BG_RADIUS * 2;
   fanDisc = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
   fanDisc.setFrame_([0, 0, d, d]);
@@ -703,15 +1190,14 @@ function ensureFanUI(scene) {
   fanDisc.setUserInteractionEnabled_(false);
   fanRoot.addSubview_(fanDisc);
 
-  // Floating name pill above the fan arc
   fanPill = cls("UIVisualEffectView").alloc().initWithEffect_(cls("UIBlurEffect").effectWithStyle_(8));
-  fanPill.setFrame_([0, 0, 140, 32]);
+  fanPill.setFrame_([0, 0, 148, 32]);
   fanPill.setClipsToBounds_(true);
   fanPill.layer().setCornerRadius_(16);
   fanPill.layer().setBorderWidth_(0.8);
   fanPill.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
   fanPill.setUserInteractionEnabled_(false);
-  fanPillLbl = cls("UILabel").alloc().initWithFrame_([12, 0, 116, 32]);
+  fanPillLbl = cls("UILabel").alloc().initWithFrame_([10, 0, 128, 32]);
   fanPillLbl.setTextAlignment_(1);
   fanPillLbl.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
   fanPillLbl.setTextColor_(color("labelColor"));
@@ -720,19 +1206,17 @@ function ensureFanUI(scene) {
 }
 
 function clearFanItemViews() {
-  for (const it of fanItems) {
-    safe("rmFan", () => { if (it.btn) it.btn.removeFromSuperview(); });
-  }
+  for (const it of fanItems) safe("rmFan", () => { if (it.btn) it.btn.removeFromSuperview(); });
   fanItems = [];
   fanSelected = -1;
 }
 
-function buildFanItemButton(slotIdx, entry, isMore, startCenter) {
+function buildFanItemButton(slotIdx, entry, isMore, targetCenter) {
   const s = FAN_ICON_SIZE;
   const b = cls("UIButton").buttonWithType_(0);
   b.setTag_(2000 + slotIdx);
   b.setBounds_([0, 0, s, s]);
-  b.setCenter_(startCenter);
+  b.setCenter_(targetCenter);
   b.setClipsToBounds_(true);
   b.layer().setCornerRadius_(s / 2);
   b.layer().setBorderWidth_(1.5);
@@ -740,14 +1224,20 @@ function buildFanItemButton(slotIdx, entry, isMore, startCenter) {
   b.addTarget_action_forControlEvents_(fanHandler, "fw_fanSlotTap:", 64);
 
   if (isMore) {
-    b.setBackgroundColor_(rgba(0.16, 0.48, 0.98, 0.90));
-    const lbl = cls("UILabel").alloc().initWithFrame_([0, 0, s, s]);
-    lbl.setText_("更多");
-    lbl.setTextAlignment_(1);
-    lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
-    lbl.setTextColor_(color("whiteColor"));
-    lbl.setUserInteractionEnabled_(false);
-    b.addSubview_(lbl);
+    b.setBackgroundColor_(rgba(0.16, 0.48, 0.98, 0.92));
+    const sym = makeSymbolImage(["square.grid.2x2.fill", "ellipsis"], 20, 6);
+    if (sym) {
+      b.setImage_forState_(sym, 0);
+      b.setTintColor_(color("whiteColor"));
+    } else {
+      const lbl = cls("UILabel").alloc().initWithFrame_([0, 0, s, s]);
+      lbl.setText_("更多");
+      lbl.setTextAlignment_(1);
+      lbl.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
+      lbl.setTextColor_(color("whiteColor"));
+      lbl.setUserInteractionEnabled_(false);
+      b.addSubview_(lbl);
+    }
   } else {
     b.setBackgroundColor_(rgba(1, 1, 1, 0.25));
     const img = entry ? getAppIcon(entry.bid) : null;
@@ -783,25 +1273,25 @@ function highlightFanSlot(idx) {
   fanSelected = idx;
   if (idx >= 0) haptic(0);
 
-  animate(0.14, () => {
-    if (prev >= 0 && fanItems[prev]) {
-      const b = fanItems[prev].btn;
-      b.setTransform_([1, 0, 0, 1, 0, 0]);
-      b.layer().setBorderWidth_(1.5);
-      b.layer().setBorderColor_(rgba(1, 1, 1, 0.40).CGColor());
-    }
-    if (idx >= 0 && fanItems[idx]) {
-      const it = fanItems[idx];
-      const b = it.btn;
-      b.setTransform_([1.26, 0, 0, 1.26, 0, 0]);
-      b.layer().setBorderWidth_(2.6);
-      b.layer().setBorderColor_(rgba(0.24, 0.62, 1.0, 0.98).CGColor());
-      fanRoot.bringSubviewToFront_(b);
-      updateFanPill(it.isMore ? "更多应用" : it.entry.name, true);
-    } else {
-      updateFanPill("滑向图标松手即开", true);
-    }
-  });
+  if (prev >= 0 && fanItems[prev]) {
+    const b = fanItems[prev].btn;
+    b.setTransform_([1, 0, 0, 1, 0, 0]);
+    b.layer().setBorderWidth_(1.5);
+    b.layer().setBorderColor_(rgba(1, 1, 1, 0.40).CGColor());
+    springScale(b, 1.26, 1.0, 18, 360);
+  }
+  if (idx >= 0 && fanItems[idx]) {
+    const it = fanItems[idx];
+    const b = it.btn;
+    b.setTransform_([1.26, 0, 0, 1.26, 0, 0]);
+    b.layer().setBorderWidth_(2.6);
+    b.layer().setBorderColor_(rgba(0.24, 0.62, 1.0, 0.98).CGColor());
+    fanRoot.bringSubviewToFront_(b);
+    springScale(b, 1.0, 1.26, 15, 380);
+    updateFanPill(it.isMore ? "更多应用" : it.entry.name, true);
+  } else {
+    updateFanPill("滑向图标松手即开", true);
+  }
 }
 
 function openFan(side) {
@@ -826,12 +1316,9 @@ function openFan(side) {
 
     clearFanItemViews();
 
-    // Position frosted quarter-circle disc at corner
-    fanDisc.setTransform_([0.2, 0, 0, 0.2, 0, 0]);
     fanDisc.setCenter_(fanAnchor);
-    fanDisc.setAlpha_(0);
+    fanDisc.setAlpha_(1);
 
-    // Position floating name pill cleanly above the fan arc
     const pillW = 148, pillH = 32;
     const pillX = fanSide === 1 ? Math.max(16, W - 210) : Math.min(W - pillW - 16, 62);
     const pillY = Math.max(safeInsets(o).top + 12, H - FAN_BG_RADIUS - 48);
@@ -839,33 +1326,27 @@ function openFan(side) {
     fanPillLbl.setFrame_([10, 0, pillW - 20, pillH]);
     updateFanPill("滑向图标松手即开", true);
 
-    // Populate 5 favorite apps + 1 "More" button
     const top5 = appEntries.slice(0, 5);
     for (let i = 0; i < 6; i++) {
       const isMore = i === 5 || !top5[i];
       const entry = isMore ? null : top5[i];
       if (isMore && i < 5) continue;
       const targetCenter = fanSlotCenter(i, fanAnchor, fanSide);
-      const btn = buildFanItemButton(i, entry, isMore, fanAnchor);
-      btn.setAlpha_(0);
-      btn.setTransform_([0.4, 0, 0, 0.4, 0, 0]);
+      const btn = buildFanItemButton(i, entry, isMore, targetCenter);
       fanItems.push({ idx: i, isMore, entry, center: targetCenter, btn });
     }
 
-    fanRoot.setAlpha_(0);
     fanWin.setHidden_(false);
     fanOpen = true;
 
-    animate(0.22, () => {
-      fanRoot.setAlpha_(1);
-      fanDisc.setAlpha_(1);
-      fanDisc.setTransform_([1, 0, 0, 1, 0, 0]);
-      for (const it of fanItems) {
-        it.btn.setCenter_(it.center);
-        it.btn.setAlpha_(1);
-        it.btn.setTransform_([1, 0, 0, 1, 0, 0]);
-      }
-    });
+    // 120Hz spring fan-out animations!
+    fadeLayer(fanRoot, 0.0, 1.0, 0.18);
+    springScale(fanDisc, 0.25, 1.0, 19, 320);
+    springScale(fanPill, 0.80, 1.0, 18, 340);
+    for (const it of fanItems) {
+      springMoveCenter(it.btn, fanAnchor, it.center, 16, 310);
+      springScale(it.btn, 0.35, 1.0, 16, 330);
+    }
   });
 }
 
@@ -874,18 +1355,18 @@ function closeFan() {
   fanOpen = false;
   fanSelected = -1;
   safe("closeFan", () => {
-    animate(0.16, () => {
-      fanRoot.setAlpha_(0);
-      fanDisc.setTransform_([0.3, 0, 0, 0.3, 0, 0]);
-      for (const it of fanItems) {
-        it.btn.setCenter_(fanAnchor);
-        it.btn.setAlpha_(0);
-        it.btn.setTransform_([0.4, 0, 0, 0.4, 0, 0]);
+    fadeLayer(fanRoot, 1.0, 0.0, 0.16);
+    const l = fanDisc.layer();
+    if (l) l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.35, 0.16), "fw_cdisc");
+    const NV = cls("NSValue");
+    for (const it of fanItems) {
+      const bl = it.btn.layer();
+      if (bl && NV) {
+        bl.addAnimation_forKey_(basicAnim("position", NV.valueWithCGPoint_(it.center), NV.valueWithCGPoint_(fanAnchor), 0.15), "fw_cp");
+        bl.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.35, 0.15), "fw_cs");
       }
-    });
-    after(0.18, () => {
-      if (!fanOpen && fanWin) fanWin.setHidden_(true);
-    });
+    }
+    after(0.17, () => { if (!fanOpen && fanWin) fanWin.setHidden_(true); });
   });
 }
 
@@ -894,50 +1375,39 @@ function activateFanSlot(idx) {
   if (!it) { closeFan(); return; }
   haptic(1);
   closeFan();
-  if (it.isMore) {
-    after(0.14, openGrid);
-  } else if (it.entry) {
-    after(0.12, () => openAppInWindow(it.entry.bid));
-  }
+  if (it.isMore) after(0.14, openGrid);
+  else if (it.entry) after(0.12, () => openAppInWindow(it.entry.bid));
 }
 
 function hitTestFan(ix, iy) {
-  // 1. Direct magnetic circle hit (works for both inner and outer arcs)
   let best = -1, bestDist = 48;
   for (let i = 0; i < fanItems.length; i++) {
     const [cx, cy] = fanItems[i].center;
     const d = Math.hypot(ix - cx, iy - cy);
-    if (d < bestDist) {
-      bestDist = d;
-      best = i;
-    }
+    if (d < bestDist) { bestDist = d; best = i; }
   }
   if (best >= 0) return best;
 
-  // 2. Flyme radial-ray capture: if thumb sweeps slightly past the outer arc along an icon's angle, still lock onto it!
   const distFromAnchor = Math.hypot(ix - fanAnchor[0], iy - fanAnchor[1]);
   if (distFromAnchor >= 148 && distFromAnchor <= 285) {
     const deg = Math.atan2(iy - fanAnchor[1], ix - fanAnchor[0]) * 180 / Math.PI;
     let bestAngDiff = 14;
     for (let i = 0; i < fanItems.length; i++) {
       const slotIdx = fanItems[i].idx;
-      if (slotIdx >= 4) continue; // outer arc slots 0..3
+      if (slotIdx >= 4) continue;
       const specDeg = fanSide === 1 ? FAN_SLOTS_RIGHT[slotIdx].deg : (-180 - FAN_SLOTS_RIGHT[slotIdx].deg);
       let diff = Math.abs(deg - specDeg);
       if (diff > 180) diff = 360 - diff;
-      if (diff < bestAngDiff) {
-        bestAngDiff = diff;
-        best = i;
-      }
+      if (diff < bestAngDiff) { bestAngDiff = diff; best = i; }
     }
   }
   return best;
 }
 
 // ============================================================
-// 4-Column App Icon Grid ("更多应用" 清爽宫格抽屉)
+// 4-Column App Icon Grid ("更多应用" 清爽宫格抽屉 + 弹簧动效)
 // ============================================================
-let GridHandlerCls = null, gridHandler = null;
+let GridHandlerCls = null;
 let gridBgWin = null, gridWin = null, gridCard = null, gridScroll = null, gridContent = null;
 let gridOpen = false, gridW = 354, gridH = 470, gridOrient = 1;
 
@@ -963,10 +1433,7 @@ function ensureGridUI(scene) {
       const idx = Number(btn.tag()) - 5000;
       const item = appEntries[idx];
       closeGrid();
-      if (item) {
-        haptic(1);
-        after(0.12, () => openAppInWindow(item.bid));
-      }
+      if (item) { haptic(1); after(0.12, () => openAppInWindow(item.bid)); }
     }]
   });
 
@@ -987,6 +1454,7 @@ function ensureGridUI(scene) {
   gridWin.setBackgroundColor_(color("clearColor"));
   gridWin.setClipsToBounds_(true);
   gridWin.layer().setCornerRadius_(28);
+  if (gridWin.layer().respondsToSelector_("setCornerCurve:")) gridWin.layer().setCornerCurve_("continuous");
   gridWin.layer().setBorderWidth_(0.8);
   gridWin.layer().setBorderColor_(rgba(1, 1, 1, 0.28).CGColor());
   gridWin.addSubview_(gridCard);
@@ -997,7 +1465,6 @@ function ensureGridUI(scene) {
   blur.setAutoresizingMask_(18);
   gridCard.addSubview_(blur);
 
-  // Header
   const header = cls("UIView").alloc().initWithFrame_([0, 0, gridW, 56]);
   header.setAutoresizingMask_(2);
   gridCard.addSubview_(header);
@@ -1045,16 +1512,14 @@ function populateGridIcons() {
   if (!gridContent || !gridScroll) return;
   safe("populateGrid", () => {
     for (const s of gridContent.subviews() || []) s.removeFromSuperview();
-    const cols = 4;
-    const padX = 14, padTop = 8, iconS = 54, cellH = 86;
+    const cols = 4, padX = 14, padTop = 8, iconS = 54, cellH = 86;
     const colW = Math.floor((gridW - padX * 2) / cols);
     const count = Math.min(appEntries.length, 160);
 
     for (let i = 0; i < count; i++) {
       const item = appEntries[i];
       const row = Math.floor(i / cols), col = i % cols;
-      const cellX = padX + col * colW;
-      const cellY = padTop + row * cellH;
+      const cellX = padX + col * colW, cellY = padTop + row * cellH;
 
       const btn = cls("UIButton").buttonWithType_(0);
       btn.setTag_(5000 + i);
@@ -1083,7 +1548,6 @@ function populateGridIcons() {
         btn.addSubview_(ph);
       }
 
-      // Small green dot indicator for running apps
       if (item.running) {
         const dot = cls("UIView").alloc().initWithFrame_([ix + iconS - 9, 2, 10, 10]);
         dot.setBackgroundColor_(color("systemGreenColor"));
@@ -1141,19 +1605,24 @@ function openGrid() {
       gridBgWin.setWindowScene_(scene);
     }
     gridBgWin.setFrame_(toFixedRect([0, 0, W, H], gridOrient));
-    gridBgWin.setAlpha_(0);
     gridBgWin.setHidden_(false);
+    fadeLayer(gridBgWin, 0.0, 1.0, 0.20);
 
-    gridWin.setFrame_(gridRect(false, gridOrient));
+    const hiddenF = gridRect(false, gridOrient);
+    const shownF = gridRect(true, gridOrient);
+    gridWin.setFrame_(shownF);
     orientContainer(gridCard, gridW, gridH, gridOrient);
     populateGridIcons();
     gridWin.setHidden_(false);
     gridOpen = true;
 
-    animate(0.24, () => {
-      gridBgWin.setAlpha_(1);
-      gridWin.setFrame_(gridRect(true, gridOrient));
-    });
+    fadeLayer(gridWin, 0.0, 1.0, 0.20);
+    springMoveCenter(
+      gridWin,
+      [hiddenF[0] + hiddenF[2] / 2, hiddenF[1] + hiddenF[3] / 2],
+      [shownF[0] + shownF[2] / 2, shownF[1] + shownF[3] / 2],
+      20, 310
+    );
   });
 }
 
@@ -1161,11 +1630,11 @@ function closeGrid() {
   if (!gridOpen) return;
   gridOpen = false;
   safe("closeGrid", () => {
-    animate(0.20, () => {
-      if (gridBgWin) gridBgWin.setAlpha_(0);
-      if (gridWin) gridWin.setFrame_(gridRect(false, gridOrient));
-    });
-    after(0.22, () => {
+    fadeLayer(gridBgWin, 1.0, 0.0, 0.18);
+    fadeLayer(gridWin, 1.0, 0.0, 0.18);
+    const l = gridWin.layer();
+    if (l) l.addAnimation_forKey_(basicAnim("transform.scale", 1.0, 0.90, 0.18), "fw_gclose");
+    after(0.20, () => {
       if (!gridOpen) {
         if (gridBgWin) gridBgWin.setHidden_(true);
         if (gridWin) gridWin.setHidden_(true);
@@ -1230,26 +1699,18 @@ function setupCornerGesture() {
         } else if (st === 2 && fanOpen) {
           safe("fanMove", () => {
             const [fx, fy] = fingerInInterface(g);
-            const hit = hitTestFan(fx, fy);
-            highlightFanSlot(hit);
+            highlightFanSlot(hitTestFan(fx, fy));
           });
         } else if ((st === 3 || st === 4) && fanOpen) {
           safe("fanEnd", () => {
             const [fx, fy] = fingerInInterface(g);
             const hit = hitTestFan(fx, fy);
             if (hit >= 0) {
-              // Released right on an icon -> launch immediately (Flyme one-stroke!)
               activateFanSlot(fanItems[hit].idx);
             } else {
               const distFromCorner = Math.hypot(fx - fanAnchor[0], fy - fanAnchor[1]);
-              if (distFromCorner < 62) {
-                // Slid back into the corner -> cancel
-                closeFan();
-              } else {
-                // Short swipe released in open space -> keep fan pinned for direct tap (Mode A!)
-                highlightFanSlot(-1);
-                updateFanPill("轻点图标打开小窗", true);
-              }
+              if (distFromCorner < 62) closeFan();
+              else { highlightFanSlot(-1); updateFanPill("轻点图标打开小窗", true); }
             }
           });
         }
@@ -1277,7 +1738,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族扇形斜划手势已启用 (v1.1.0)");
+      log("魅族自由小窗 v1.2.0 已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));
@@ -1341,7 +1802,7 @@ const stopMWRetry = every(4, () => {
 onPrefs(() => {
   if (!active) return;
   updateEdgeHint();
-  for (const w of getMWWindows()) styleMWWindow(w);
+  for (const w of getMWWindows()) dressMWWindow(w, false);
 });
 
 onSwitch(on => {
