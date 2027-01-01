@@ -5,12 +5,12 @@
   {
    "id": "com.xiaochen.classicanims",
    "name": "经典 iOS 18 动画",
-   "version": "1.2.0",
+   "version": "1.2.1",
    "author": "xiaochen",
-   "description": "丝滑打断精调版：回归 1.0.1 备受好评的舒缓关闭手感 + 更轻快优雅的打开动画 + 专项优化 App 与大/中/小组件连续打断不卡手 + 经典壁纸缩放（零后台耗电，实时生效）。",
+   "description": "丝滑打断精调版：修复部分居中缩放小组件打开异常 + 优雅轻快打开与舒缓关闭（独立双滑块）+ App 与小组件连续打断不吞点击 + 经典壁纸缩放（零后台耗电，实时生效）。",
    "section": "SpringBoard",
-   "file": "packages/com.xiaochen.classicanims-1.2.0.json",
-   "sha256": "51d52be54856ac358b6dc79077c2c913177cb0a0cb53298e406505c060a29c16",
+   "file": "packages/com.xiaochen.classicanims-1.2.1.json",
+   "sha256": "2f11203cb441890b96d57519a571a984c197dd425a3f07a4e1be4ccfd6509f8b",
    "icon": "icons/com.xiaochen.classicanims.png"
   },
   {

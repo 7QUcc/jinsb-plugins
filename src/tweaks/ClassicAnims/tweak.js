@@ -1,4 +1,4 @@
-// ClassicAnims v1.2.0 (经典 iOS 18 动画 - 丝滑打断精调版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// ClassicAnims v1.2.1 (经典 iOS 18 动画 - 小组件打开修复 & 丝滑打断版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Restores:
 //  1. Brisk-yet-graceful iOS 16-18 app opening (slightly brisker than v1.0.1, never iOS 26/27's robotic rush).
 //  2. Unhurried, silky app & widget closing (reverts v1.1.0's overly fast close + softens fast-swipe velocity slam).
@@ -21,9 +21,9 @@ const OPEN_CENTER_SPRINGS = [
   "genieFullScreenCenterRowZoomUpSettings",
   "genieWindowedCenterRowZoomUpSettings",
   "zoomUpSettings",
-  "launchAppFromSwitcherSettings",
-  "centerZoomSettings"
+  "launchAppFromSwitcherSettings"
 ];
+const OPEN_CENTER_ZOOM_SPRING = "centerZoomSettings";
 const OPEN_EDGE_SPRINGS = [
   "homeGestureEdgeRowZoomUpSettings",
   "genieFullScreenEdgeRowZoomUpSettings",
@@ -101,13 +101,7 @@ const INTERRUPT_NUMBERS = [
 
 const EXTRA_CLASSIC_NUMBERS = [
   "dosidoScale",
-  "dosidoScaleUpDelay",
-  "homeScreenCenterZoomInitialScale"
-];
-
-const BOOL_KEYS = [
-  "allowIconZoomFromMediumWidgets",
-  "allowIconZoomFromLargeWidgets"
+  "dosidoScaleUpDelay"
 ];
 
 // Carefully balanced presets:
@@ -231,7 +225,6 @@ let capturingFresh = false;
 let resetHookInstalled = false;
 const stockSprings = new Map();    // key -> { obj, d, r, ri, td, tr }
 const stockNumbers = new Map();    // key -> { host, key, val }
-const stockBools = new Map();      // key -> { host, key, val }
 const stockCA = new Map();         // key -> { obj, mass, stiffness, damping }
 const extraOpenSprings = [];       // auto-discovered iOS 27 ZoomUp springs
 const extraCloseSprings = [];      // auto-discovered iOS 27 ZoomDown / Widget springs
@@ -279,12 +272,6 @@ function setNumProp(host, key, val) {
   try { host.call(setter, val); return true; } catch (e) { return false; }
 }
 
-function setBoolProp(host, key, val) {
-  const setter = "set" + cap(key) + ":";
-  if (!host || !host.respondsToSelector_(setter)) return false;
-  try { host.call(setter, !!val); return true; } catch (e) { return false; }
-}
-
 function installResetGuard() {
   if (resetHookInstalled || typeof hook !== "function") return;
   if (!cls("SBFluidSwitcherAnimationSettings")) return;
@@ -325,7 +312,7 @@ function captureAll() {
     extraOpenSprings.length = 0;
     extraCloseSprings.length = 0;
     const allKnown = new Set([
-      ...OPEN_CENTER_SPRINGS, ...OPEN_EDGE_SPRINGS,
+      ...OPEN_CENTER_SPRINGS, OPEN_CENTER_ZOOM_SPRING, ...OPEN_EDGE_SPRINGS,
       ...CLOSE_TOP_LAY, ...CLOSE_TOP_POS, ...CLOSE_TOP_SCL,
       ...CLOSE_BOT_LAY, ...CLOSE_BOT_POS, ...CLOSE_BOT_SCL,
       ...WIDGET_SMALL_LAY, ...WIDGET_SMALL_POS, ...WIDGET_SMALL_SCL,
@@ -342,7 +329,7 @@ function captureAll() {
             const low = k.toLowerCase();
             if (!low.includes("settings")) continue;
             const isOpen = low.includes("zoomup") || low.includes("applaunch") || (low.includes("genie") && low.includes("up"));
-            const isClose = low.includes("zoomdown") || (low.includes("genie") && low.includes("down")) || (low.includes("widget") && low.includes("zoom"));
+            const isClose = low.includes("zoomdown") || (low.includes("genie") && low.includes("down"));
             if (!isOpen && !isClose) continue;
             const cand = getProp(switcherSettings, k);
             if (cand && cand.respondsToSelector_("response") && cand.respondsToSelector_("setResponse:")) {
@@ -372,12 +359,6 @@ function captureAll() {
       if (Number.isFinite(val)) {
         stockNumbers.set(key, { host: switcherSettings, key, val });
       }
-    }
-
-    for (const key of BOOL_KEYS) {
-      const setter = "set" + cap(key) + ":";
-      if (!switcherSettings.respondsToSelector_(key) || !switcherSettings.respondsToSelector_(setter)) continue;
-      stockBools.set(key, { host: switcherSettings, key, val: !!getProp(stockSrc, key) });
     }
   });
 
@@ -428,7 +409,7 @@ function captureAll() {
     const extraInfo = [];
     if (extraOpenSprings.length) extraInfo.push("开+" + extraOpenSprings.join(","));
     if (extraCloseSprings.length) extraInfo.push("关+" + extraCloseSprings.join(","));
-    log("经典 iOS 18 动画 v1.2.0 就绪: 捕获 " + stockSprings.size + " 组弹簧 / " + stockNumbers.size + " 项参数" +
+    log("经典 iOS 18 动画 v1.2.1 就绪: 捕获 " + stockSprings.size + " 组弹簧 / " + stockNumbers.size + " 项参数" +
         (extraInfo.length ? " (" + extraInfo.join(" ") + ")" : ""));
     return true;
   }
@@ -441,9 +422,6 @@ function restoreAllStock() {
   }
   for (const item of stockNumbers.values()) {
     setNumProp(item.host, item.key, item.val);
-  }
-  for (const item of stockBools.values()) {
-    setBoolProp(item.host, item.key, item.val);
   }
   for (const ca of stockCA.values()) {
     safe("restCA", () => {
@@ -492,6 +470,9 @@ function applyAll() {
   // 1. App Open (Zoom Up) springs -> brisk yet unmistakably graceful iOS 16-18 glide!
   applySpringGroup([...OPEN_CENTER_SPRINGS, ...extraOpenSprings], P.openCenter, openSpd, 0.24, 0.90, interruptOn);
   applySpringGroup(OPEN_EDGE_SPRINGS, P.openEdge, openSpd, 0.22, 0.85, interruptOn);
+  // Keep CenterZoom (used by non-icon widgets & Spotlight launches) clean & critically damped with 0 impulse!
+  const czSp = stockSprings.get(OPEN_CENTER_ZOOM_SPRING);
+  if (czSp) writeSpring(czSp.obj, { d: 1.0, r: clamp(0.38 * openSpd, 0.24, 0.80), ri: 0.0 });
 
   // 2. App & Widget Close (Zoom Down) springs -> silky, unhurried return arcs (NEVER jarring slap-shut!)
   applySpringGroup(CLOSE_TOP_LAY, P.topLay, closeSpd, 0.26, 0.88, interruptOn);
@@ -502,12 +483,14 @@ function applyAll() {
   applySpringGroup(CLOSE_BOT_POS, P.botPos, closeSpd, 0.30, 0.98, interruptOn);
   applySpringGroup(CLOSE_BOT_SCL, P.botScl, closeSpd, 0.32, 0.98, interruptOn);
 
-  // Individual Small / Medium / Large Widget zoom-down springs + retargetImpulse for silky widget interrupts!
+  // Individual Small / Medium / Large Widget zoom-down springs (respecting Apple's 0-impulse on large/med Scale so big widgets never kick!)
   applySpringGroup(WIDGET_SMALL_LAY, P.wSmallLay, closeSpd, 0.26, 0.88, interruptOn);
   applySpringGroup(WIDGET_MED_LAY,   P.wMedLay,   closeSpd, 0.24, 0.85, interruptOn);
   applySpringGroup(WIDGET_LARGE_LAY, P.wLargeLay, closeSpd, 0.26, 0.88, interruptOn);
-  applySpringGroup([...WIDGET_SMALL_POS, ...WIDGET_MED_POS, ...WIDGET_LARGE_POS], P.wPos, closeSpd, 0.28, 0.95, interruptOn);
-  applySpringGroup([...WIDGET_SMALL_SCL, ...WIDGET_MED_SCL, ...WIDGET_LARGE_SCL], P.wScl, closeSpd, 0.32, 0.98, interruptOn);
+  applySpringGroup([...WIDGET_SMALL_POS, ...WIDGET_MED_POS], P.wPos, closeSpd, 0.28, 0.95, interruptOn);
+  applySpringGroup(WIDGET_LARGE_POS, { d: P.wPos.d, r: P.wPos.r, ri: 0.0 }, closeSpd, 0.28, 0.95, false);
+  applySpringGroup(WIDGET_SMALL_SCL, P.wScl, closeSpd, 0.32, 0.98, interruptOn);
+  applySpringGroup([...WIDGET_MED_SCL, ...WIDGET_LARGE_SCL], { d: P.wScl.d, r: P.wScl.r, ri: 0.0 }, closeSpd, 0.32, 0.98, false);
 
   // Any auto-discovered iOS 27 genie/widget close springs
   for (const key of extraCloseSprings) {
@@ -528,9 +511,7 @@ function applyAll() {
     setNumProp(switcherSettings, "disableTapDuringMorphFromInAppViewTransitionDelay", 0.0);
     setNumProp(switcherSettings, "disallowAcceleratedHomeButtonPressTransitionPercentage", 0.0);
 
-    // Enable fluid icon zoom on medium & large widgets + refine widget scale overshoot for clean mid-air interrupts!
-    setBoolProp(switcherSettings, "allowIconZoomFromMediumWidgets", true);
-    setBoolProp(switcherSettings, "allowIconZoomFromLargeWidgets", true);
+    // Refine widget scale overshoot for clean mid-air interrupts (leave stock allowIconZoomFrom*Widgets untouched!)
     setNumProp(switcherSettings, "zoomDownWidgetScaleOvershootMinimumMultiplier", 0.90);
     setNumProp(switcherSettings, "zoomDownWidgetScaleOvershootMaximumMultiplier", 0.84);
     setNumProp(switcherSettings, "zoomDownWidgetScaleOvershootDuration", 0.08);
@@ -575,7 +556,6 @@ function applyAll() {
     if (switcherSettings) {
       setNumProp(switcherSettings, "dosidoScale", 0.80);
       setNumProp(switcherSettings, "dosidoScaleUpDelay", 0.137);
-      setNumProp(switcherSettings, "homeScreenCenterZoomInitialScale", 0.86);
     }
 
     const switcherTargets = {

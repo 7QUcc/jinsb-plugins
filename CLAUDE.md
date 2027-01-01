@@ -22,6 +22,13 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-02 经典 iOS 18 动画 v1.2.1 修复部分小组件打开动画发怪
+- **小晨的反馈**：大部分效果很好，但部分小组件打开时的动画有一点点怪。
+- **根因定位**（核对 `SBFluidSwitcherAnimationSettings.m` 第 968–974 行）：
+  - v1.1.0/v1.2.0 误将 `homeScreenCenterZoomInitialScale` 设成了 iPad 专用值 `0.86`（iPhone 原厂应为 `0.50`），导致走居中缩放通道打开的小组件和搜索入口突然从 86% 闪出显得很怪；
+  - 此外 v1.2.0 给中/大组件缩放加了额外 `retargetImpulse` 并强改了 `allowIconZoomFromMedium/LargeWidgets` 布尔值，以及 `extraCloseSprings` 过宽匹配了 `widget+zoom`。
+- **修复**：彻底移除对 `homeScreenCenterZoomInitialScale` 和 `allowIconZoomFrom*Widgets` 的改动保留 iPhone 原厂 0.50 居中展开；`centerZoomSettings` 改为干净无冲击的临界阻尼（`d=1.0, r=0.38, ri=0`）；中/大组件 Scale 遵循原厂 `ri=0` 并收窄自动发现过滤条件。
+
 ### 2027-01-02 经典 iOS 18 动画 v1.2.0 修复关闭过快 & 专项优化 App/小组件打断动画
 - **小晨的反馈**：v1.1.0 关闭动画变得特别快、整体不如 v1.0.1 顺滑，希望保留略快优雅的打开节奏，并专项优化 App 打断动画和小组件打断动画。
 - **原因与优化**（对照 iOS 18.2 `SBFluidSwitcherAnimationSettings.m` 与 `SBGestureInitiatedIconZoomAnimationAttributesSwitcherModifier.m`）：
