@@ -1,10 +1,10 @@
 {
   "id": "com.xiaochen.flymewindow",
   "name": "魅族自由小窗",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "author": "xiaochen",
   "section": "Multitasking",
-  "description": "横屏小窗转向修复版：打游戏横屏切出小窗与气泡自动跟转正屏 + 魅族 4+1 扇形菜单 + 全边框 120Hz 自由缩放拉大全屏 + 锁屏自动清理闲置小窗。",
+  "description": "关闭静音省电 & 横屏全适配版：彻底修复关闭抖音/视频小窗后后台继续发声耗电 + 横屏游戏小窗与气泡自动跟转正屏 + 魅族 4+1 扇形菜单 + 全边框 120Hz 自由缩放拉大全屏。",
   "prefs": [
     {
       "key": "pinnedApps",

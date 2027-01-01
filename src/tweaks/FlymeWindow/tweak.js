@@ -1,10 +1,10 @@
-// FlymeWindow v1.4.2 (魅族自由小窗 - 横屏小窗自适应转向版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
+// FlymeWindow v1.4.3 (魅族自由小窗 - 关闭静音省电 & 横屏全适配版) - for jinsb on iOS 27 (iPhone 14 Pro optimized)
 // Performance & Stability Overhaul:
-//  1. Zero raw CGColorRef / CALayer.setBorderColor: calls (prevents JSC GC dangling-pointer SpringBoard crashes).
-//  2. Syncs MilkyWay MWPassthroughWindow & edge bubbles directly to the foreground game's live orientation
-//     (fixes sideways/portrait small windows in landscape games even with Portrait Lock ON or tilted/flat phone!).
-//  3. Lower, tighter bottom-corner ergonomics + full U-shape border resizing (L/R/B/BL/BR) at 120Hz GPU transform.
-//  4. ZERO real-time backdrop blur on moving/overlay surfaces + SpringBoard-local 120Hz dragging.
+//  1. Fixes MilkyWay's leaked foregroundBundleIDs bug on window close so closed video/music windows
+//     (Douyin, Bilibili, etc.) truly enter background -> audio/video stop immediately & zero background battery drain!
+//  2. Zero raw CGColorRef / CALayer.setBorderColor: calls (prevents JSC GC dangling-pointer SpringBoard crashes).
+//  3. Syncs MilkyWay MWPassthroughWindow & edge bubbles directly to the foreground game's live orientation.
+//  4. Full U-shape border resizing (L/R/B/BL/BR) at 120Hz GPU transform + SpringBoard-local 120Hz dragging.
 
 const TAG = 0x4657494E;
 const DRESS_TAG = 884210;
@@ -666,6 +666,8 @@ function syncMWHostOrientation(forceOrient, forceApply) {
 
 function openAppInWindow(bid, preferredOrient) {
   if (!bid) return;
+  everWindowedBids.add(bid);
+  expandingToFullSet.delete(bid);
   const openO = preferredOrient || orientation();
   log("小窗打开: " + bid + " (方向=" + openO + ")");
 
@@ -779,6 +781,9 @@ function arrangeSplitView() {
 // ============================================================
 const bubbles = new Map();
 const closingSet = new Set();
+const everWindowedBids = new Set();
+const expandingToFullSet = new Set();
+let forceNextForegroundFalse = 0;
 let WinCtrlCls = null, winCtrl = null;
 let dragState = null;   // { mw, parent, startPt, startCenter, orient, W, H }
 let resizeState = null; // { mw, parent, isRight, startPt, startF, titleH, aspect, orient, W, H, ins, lastF, hitFull }
@@ -836,6 +841,7 @@ function animateExpandToFullscreen(w) {
   if (!bid) return;
   if (closingSet.has(bid)) return;
   closingSet.add(bid);
+  expandingToFullSet.add(bid);
   haptic(1);
   removeBubble(bid);
 
@@ -851,6 +857,7 @@ function animateExpandToFullscreen(w) {
     closingSet.delete(bid);
     safe("closeAfterFull", () => w.closeButtonAction_(null));
   });
+  after(1.5, () => { expandingToFullSet.delete(bid); });
 }
 
 function makeTopIconButton(frame, symNames, tintCol, bgCol, target, action) {
@@ -1239,6 +1246,8 @@ function dressMWWindow(w, animateEntrance, knownOrient) {
 
   safe("dressMW", () => {
     const already = isDressed(w);
+    const wBid = safe("dBid", () => String(w.bundleIdentifier() || ""));
+    if (wBid) everWindowedBids.add(wBid);
     const o = knownOrient || orientation();
     syncMWHostOrientation(o, !already);
 
@@ -1619,6 +1628,55 @@ function closeAllWindows(silent) {
   if (!silent) haptic(1);
 }
 
+// ---------------- Fix MilkyWay Closed-Window Background Sleep (Stop Audio & Battery Drain!) ----------------
+// MilkyWay's MWWindowView.closeButtonAction: removes sceneID from foregroundSceneIDs,
+// but FORGETS [MWBackgrounderManager setForeground:bundleID enabled:NO], so MilkyWay's
+// FBScene hook keeps overriding sleepScene's foreground=NO back to YES forever!
+// Intercepting setForeground: during sleep transitions restores true iOS backgrounding -> audio stops cleanly.
+function frontmostAppBundleID() {
+  return safe("frontBid", () => {
+    const front = app()._accessibilityFrontMostApplication();
+    if (front && front.respondsToSelector_("bundleIdentifier")) return String(front.bundleIdentifier() || "");
+    return "";
+  }) || "";
+}
+
+function sleepClosedAppScene(bid, knownScene) {
+  if (!bid || expandingToFullSet.has(bid) || findMWWindow(bid) || bubbles.has(bid)) return;
+  if (frontmostAppBundleID() === bid) return; // User switched full-screen to this app
+  safe("sleepClosed", () => {
+    let sc = knownScene;
+    if (!sc) {
+      const fbCls = cls("FBSceneManager");
+      const fb = fbCls && fbCls.respondsToSelector_("sharedInstance") ? fbCls.sharedInstance() : null;
+      if (fb && fb.respondsToSelector_("allScenes")) {
+        for (const s of toList(fb.allScenes())) {
+          const sid = s && s.respondsToSelector_("identifier") ? String(s.identifier() || "") : "";
+          if (sid && sid.includes(bid)) { sc = s; break; }
+        }
+      }
+    }
+    if (!sc || !sc.respondsToSelector_("settings")) return;
+    const st = sc.settings();
+    if (!st || !st.respondsToSelector_("isForeground") || !st.isForeground()) return;
+    const mut = st.mutableCopy();
+    if (!mut || !mut.respondsToSelector_("setForeground:")) return;
+    mut.setForeground_(false);
+    forceNextForegroundFalse++;
+    try {
+      if (sc.respondsToSelector_("updateSettings:withTransitionContext:")) {
+        sc.updateSettings_withTransitionContext_(mut, null);
+      } else if (sc.respondsToSelector_("updateSettings:withTransitionContext:completion:")) {
+        sc.updateSettings_withTransitionContext_completion_(mut, null, null);
+      }
+    } finally {
+      forceNextForegroundFalse--;
+    }
+    const stillFg = safe("chkFg", () => !!sc.settings().isForeground());
+    log("关闭小窗休眠 " + bid + " -> fg=" + stillFg);
+  });
+}
+
 // ---------------- Hook MilkyWay Windows (lazy on demand) ----------------
 let mwHooksInstalled = false;
 function ensureMWHooks() {
@@ -1627,6 +1685,7 @@ function ensureMWHooks() {
 
   const okInit = hook("MWWindowView", "initWithContentView:identifier:scene:", (self, orig, cv, bid, sc) => {
     const res = orig();
+    if (bid) everWindowedBids.add(String(bid));
     if (active && res) {
       after(0.10, () => {
         if (!active) return;
@@ -1644,6 +1703,50 @@ function ensureMWHooks() {
     hook("MWPassthroughWindow", "deviceOrientationDidChange:", (self, orig, note) => {
       if (!active) { orig(); return; }
       syncMWHostOrientation(orientation(), false);
+    });
+  }
+
+  // Defeat MilkyWay's leaked foregroundBundleIDs hijack ONLY when a closed small-window app is entering background!
+  const fgGuard = (self, orig, fg) => {
+    if (forceNextForegroundFalse > 0 && fg) {
+      orig(false);
+      return;
+    }
+    orig();
+  };
+  let fgHooked = false;
+  if (cls("FBSMutableSceneSettings")) {
+    fgHooked = !!hook("FBSMutableSceneSettings", "setForeground:", fgGuard);
+  }
+  if (!fgHooked && cls("UIMutableApplicationSceneSettings")) {
+    hook("UIMutableApplicationSceneSettings", "setForeground:", fgGuard);
+  }
+  if (cls("FBScene")) {
+    hook("FBScene", "updateSettings:withTransitionContext:completion:", (self, orig, settings, ctx, comp) => {
+      if (!active || everWindowedBids.size === 0) {
+        orig();
+        return;
+      }
+      let shouldAllowSleep = false;
+      safe("fbSleepGuard", () => {
+        if (!settings || !settings.respondsToSelector_("isForeground") || settings.isForeground()) return;
+        const sid = self && self.respondsToSelector_("identifier") ? String(self.identifier() || "") : "";
+        if (!sid) return;
+        for (const bid of everWindowedBids) {
+          if (sid.includes(bid)) {
+            if (!expandingToFullSet.has(bid) && !findMWWindow(bid) && !bubbles.has(bid)) {
+              shouldAllowSleep = true;
+            }
+            break;
+          }
+        }
+      });
+      if (shouldAllowSleep) {
+        forceNextForegroundFalse++;
+        try { orig(); } finally { forceNextForegroundFalse--; }
+      } else {
+        orig();
+      }
     });
   }
 
@@ -1665,8 +1768,24 @@ function ensureMWHooks() {
 
   hook("MWWindowView", "closeButtonAction:", (self, orig, sender) => {
     const bid = safe("closeBid", () => String(self.bundleIdentifier() || ""));
-    if (bid) removeBubble(bid);
-    orig();
+    const sc = safe("closeScene", () => self.respondsToSelector_("scene") ? self.scene() : null);
+    if (bid) {
+      removeBubble(bid);
+      everWindowedBids.add(bid);
+    }
+    const wantSleep = active && bid && !expandingToFullSet.has(bid);
+    if (wantSleep) {
+      forceNextForegroundFalse++;
+      try { orig(); } finally { forceNextForegroundFalse--; }
+      for (const d of [0.10, 0.50]) {
+        after(d, () => {
+          if (!active) return;
+          sleepClosedAppScene(bid, sc);
+        });
+      }
+    } else {
+      orig();
+    }
   });
 
   mwHooksInstalled = !!okInit;
@@ -2385,7 +2504,7 @@ function setupCornerGesture() {
         mgr.addGestureRecognizer_toDisplayWithIdentity_(pan, s.displayIdentity());
         sysGestures.push(pan);
       }
-      log("魅族自由小窗 v1.4.2 横屏小窗自适应转向版已就绪");
+      log("魅族自由小窗 v1.4.3 关闭静音省电版已就绪");
     });
   }
   for (const g of sysGestures) safe("enG", () => g.setEnabled_(active));

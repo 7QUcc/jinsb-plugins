@@ -22,6 +22,15 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-02 魅族自由小窗 v1.4.3 修复关闭抖音等视频小窗后后台持续发声与偷跑电
+- **小晨的反馈**：横屏小窗已经正常转正，但发现抖音小窗点关闭后还一直在后台播放声音。
+- **根因定位**（核对 `34306/jinsb/tweak_sources/MilkyWay/Tweak.x` 与 `MWWindowView.m`）：
+  - 原版 MilkyWay 打开小窗时会把 `bundleID` 加入 `MWBackgrounderManager.foregroundBundleIDs`（`Tweak.x:153`），但关闭小窗 `MWWindowView.closeButtonAction:`（`MWWindowView.m:544`）只移除了 `sceneID`，**漏掉了移除 `bundleID`**；
+  - 导致关闭时调用 `sleepScene` 发出的 `foreground=NO` 被 MilkyWay 自己的 `FBScene updateSettings:` hook 立刻强行篡改回 `foreground=YES`，所有关掉的小窗 App（抖音/B站/微信/QQ 等）实际上一直处于伪前台状态，既不停播声音又持续耗电。
+- **修复**：
+  - 懒挂载 `FBScene updateSettings:withTransitionContext:completion:` 与 `FBSMutableSceneSettings setForeground:` 精准守卫：仅针对「曾经开过小窗、且当前已关闭小窗（非贴边气泡、非切真全屏）」的 App 在进入后台时放行 `foreground=NO`，阻止 MilkyWay 漏清理的列表把它们再劫持回前台；
+  - 在 `MWWindowView.closeButtonAction:` 中包裹放行并在 0.1s / 0.5s 后二次复核确保场景已切入后台休眠，同时保留切「真全屏」和正常点击桌面图标切前台不受影响。
+
 ### 2027-01-02 魅族自由小窗 v1.4.2 修复打游戏横屏切出小窗仍是竖着的问题
 - **小晨的反馈**：横屏打游戏时划出的扇形菜单已经正常横屏，但点开的小窗本身还是竖着的（没跟着横屏转正）。
 - **根因定位**（核对 `34306/jinsb/tweak_sources/MilkyWay/MWPassthroughWindow.m` 与 `MWKeyboard.m`）：
