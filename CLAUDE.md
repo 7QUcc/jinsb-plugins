@@ -21,3 +21,9 @@
   - `JinsbKeepAlive` 复用 iOS 27.0.1 已验证的 `SBDeviceApplicationSceneHandle.prefersKillingInSwitcherDisabled` 与 `RBSAssertion`，并带 60 秒拉起冷却。
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
+
+### 2027-01-01 魅族自由小窗 v1.0.1 修复点击应用无响应
+- **原因定位**：
+  1. `MWWindowView` 在 MilkyWay 第一次打开小窗前尚未在 SpringBoard 里延迟创建，`hasMilkyWay()` 误判拦截了首次打开请求。
+  2. iOS 17–27 上 MilkyWay hook 的是 `SBHIconViewApplicationShortcutsContextMenuProvider` 的实例方法 `-shouldActivateApplicationShortcutItem:atIndex:forIconView:`，旧版只调了类方法 `+activateShortcut:withBundleIdentifier:forIconView:` 导致空跑。
+- **修复内容**：移除首次打开前的 `MWWindowView` 强拦截，优先调用 iOS 27 实测实例方法 `shouldActivateApplicationShortcutItem:atIndex:forIconView:` 唤起 MilkyWay，并在首窗打开后延迟补挂圆角美化与贴边气泡 hook。

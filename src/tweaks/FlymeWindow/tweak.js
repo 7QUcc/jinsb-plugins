@@ -227,7 +227,7 @@ function refreshAppList() {
 
 // ---------------- MilkyWay Window Control ----------------
 function hasMilkyWay() {
-  return !!(cls("MWPassthroughWindow") && cls("MWWindowView"));
+  return !!(cls("MWPassthroughWindow") || cls("MWWindowView"));
 }
 
 function getMWWindows() {
@@ -257,10 +257,7 @@ function findMWWindow(bid) {
 
 function openAppInWindow(bid) {
   if (!bid) return;
-  if (!hasMilkyWay()) {
-    log("未检测到 MilkyWay，请先在 jinsb 中开启自带的 MilkyWay");
-    return;
-  }
+  log("准备小窗打开: " + bid);
 
   // If already docked as a bubble, restore it immediately
   if (bubbles.has(bid)) {
@@ -276,6 +273,7 @@ function openAppInWindow(bid) {
     return;
   }
 
+  let triggered = false;
   safe("openInWindow", () => {
     const ItemCls = cls("SBSApplicationShortcutItem");
     if (!ItemCls) { log("缺少 SBSApplicationShortcutItem"); return; }
@@ -284,18 +282,48 @@ function openAppInWindow(bid) {
     item.setBundleIdentifierToLaunch_(bid);
     item.setLocalizedTitle_("Open in Window");
 
+    // 1. iOS 17-27 primary path: instance method hooked by MilkyWay
     const provider = cls("SBHIconViewApplicationShortcutsContextMenuProvider");
-    if (provider && provider.respondsToSelector_("activateShortcut:withBundleIdentifier:forIconView:")) {
-      provider.activateShortcut_withBundleIdentifier_forIconView_(item, bid, null);
-      log("已通过 MilkyWay 打开小窗: " + bid);
-      return;
+    if (provider) {
+      if (provider.instancesRespondToSelector_("shouldActivateApplicationShortcutItem:atIndex:forIconView:")) {
+        let inst = null;
+        try { inst = provider.alloc().init(); } catch (e) { inst = null; }
+        if (!inst) {
+          try { inst = provider.alloc(); } catch (e) { inst = null; }
+        }
+        if (inst) {
+          inst.shouldActivateApplicationShortcutItem_atIndex_forIconView_(item, 0, null);
+          triggered = true;
+          log("已通过 iOS 27 ContextMenuProvider 唤起小窗: " + bid);
+          return;
+        }
+      }
+      if (provider.respondsToSelector_("activateShortcut:withBundleIdentifier:forIconView:")) {
+        provider.activateShortcut_withBundleIdentifier_forIconView_(item, bid, null);
+        triggered = true;
+        log("已通过 ContextMenuProvider 类方法唤起小窗: " + bid);
+        return;
+      }
     }
+
+    // 2. Fallback path: SBIconView class method
     const iconView = cls("SBIconView");
     if (iconView && iconView.respondsToSelector_("activateShortcut:withBundleIdentifier:forIconView:")) {
       iconView.activateShortcut_withBundleIdentifier_forIconView_(item, bid, null);
-      log("已通过 SBIconView 打开小窗: " + bid);
+      triggered = true;
+      log("已通过 SBIconView 唤起小窗: " + bid);
     }
   });
+
+  if (!triggered) {
+    log("未能触发 MilkyWay 入口，请确认已在 jinsb 开启 MilkyWay 并点击过 Inject");
+    return;
+  }
+
+  // MWWindowView is lazily created in SpringBoard on the very first window open:
+  // attach styling / bubble hooks right after the first window appears.
+  after(0.8, () => { if (active) { ensureMWHooks(); for (const w of getMWWindows()) styleMWWindow(w); } });
+  after(1.8, () => { if (active) { ensureMWHooks(); for (const w of getMWWindows()) styleMWWindow(w); } });
 }
 
 function goHome() {

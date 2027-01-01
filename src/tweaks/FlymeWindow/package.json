@@ -1,7 +1,7 @@
 {
   "id": "com.xiaochen.flymewindow",
   "name": "魅族自由小窗",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "xiaochen",
   "section": "Multitasking",
   "description": "任意应用右下角斜划呼出小窗面板，支持当前应用变小窗、贴边变迷你气泡、一键上下分屏（需配合开启 jinsb 自带 MilkyWay）。",
