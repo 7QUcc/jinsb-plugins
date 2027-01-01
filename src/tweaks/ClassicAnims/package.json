@@ -1,0 +1,56 @@
+{
+  "id": "com.xiaochen.classicanims",
+  "name": "经典 iOS 18 动画",
+  "version": "1.0.0",
+  "author": "xiaochen",
+  "section": "SpringBoard",
+  "description": "告别 iOS 26/27 傻快生硬的动画：一键找回 iOS 16-18 优雅舒缓的打开 App 动画、经典壁纸缩放与桌面景深退缩，顺带还原多任务卡片与文件夹丝滑阻尼（零后台耗电，调完实时生效）。",
+  "prefs": [
+    {
+      "key": "preset",
+      "title": "动画风格预设",
+      "kind": "choice",
+      "default": "iOS 16-18 经典优雅",
+      "options": [
+        "iOS 16-18 经典优雅",
+        "iOS 16 极致舒缓",
+        "iOS 18 原厂参数",
+        "柔和微弹经典"
+      ]
+    },
+    {
+      "key": "speedScale",
+      "title": "动画舒缓度（1.0 为预设标准，越大越优雅从容）",
+      "kind": "slider",
+      "default": 1.0,
+      "min": 0.70,
+      "max": 1.60,
+      "step": 0.05
+    },
+    {
+      "key": "wallpaperZoom",
+      "title": "恢复打开 App 时的经典壁纸缩放与桌面景深",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "wallpaperScale",
+      "title": "壁纸缩放幅度（1.20 为 iOS 18 原厂标准）",
+      "kind": "slider",
+      "default": 1.20,
+      "min": 1.00,
+      "max": 1.34,
+      "step": 0.02
+    },
+    {
+      "key": "fullRestore",
+      "title": "同步还原关闭 App、多任务卡片与文件夹的优雅手感",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "kind": "note",
+      "title": "使用说明：直接修改系统桌面原生弹簧参数，零钩子零后台耗电。修改预设或滑块后立即实时生效（无需重新注入）；关闭插件开关会自动恢复 iOS 27 原版默认动画。"
+    }
+  ]
+}

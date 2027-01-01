@@ -22,6 +22,13 @@
 - **验证方式**：
   - `tools/make_source.py` 打包通过，`node --check` 语法检查通过，本地模拟沙盒 Dry-Run 全流程无报错，线上 GitHub Pages `repo.json` 校验可访问。
 
+### 2027-01-02 新增插件：经典 iOS 18 动画 (`com.xiaochen.classicanims` v1.0.0)
+- **小晨的需求与选择**：反馈 iOS 26/27 打开 App 动画「傻快傻快不够优雅」、且经典的「壁纸缩放」没了，希望改回 iOS 16–18 优雅手感，并顺带把关闭/多任务/文件夹等其它桌面动画一并优化。
+- **实现方案**（参考真实 iOS 18.2 `SBFluidSwitcherAnimationSettings.m`、`SBHIconAnimationRootSettings.m` 以及 iOS 27 `BounceIt` 实测属性名）：
+  - 采用**零 hook、零定时器、零耗电**的原生 `PTSettings` 直改架构：通过 `SBAppSwitcherDomain.rootSettings().animationSettings()` 与 `SBHHomeScreenDomain.rootSettings().iconAnimationSettings()` 实时修改弹簧与景深参数，并从全新 `initWithDefaultValues()` 备份 iOS 27 原厂值以便关闭开关时 100% 干净还原；
+  - 重点覆盖 iOS 26/27 新增的 `genieFullScreenCenterRowZoomUpSettings` / `genieFullScreenEdgeRowZoomUpSettings` 及传统 `homeGesture*ZoomUpSettings`（附带 `archiveDictionary` 自动发现未知新弹簧），恢复 iOS 18 原厂壁纸缩放 `wallpaperScaleInApplication = 1.20`、`wallpaperScaleInSwitcher = 1.10`、`homeScreenScaleInApplication = 0.88`、`wallpaperScaleSettings`（`response=0.75, dampingRatio=1.30`）与 `maxAppLaunchWallpaperScale`；
+  - 提供 4 套预设（`iOS 16-18 经典优雅` / `iOS 16 极致舒缓` / `iOS 18 原厂参数` / `柔和微弹经典`）、舒缓度滑块、壁纸缩放幅度滑块与全面还原开关，修改即刻生效无需重新注入。
+
 ### 2027-01-02 魅族自由小窗 v1.4.3 修复关闭抖音等视频小窗后后台持续发声与偷跑电
 - **小晨的反馈**：横屏小窗已经正常转正，但发现抖音小窗点关闭后还一直在后台播放声音。
 - **根因定位**（核对 `34306/jinsb/tweak_sources/MilkyWay/Tweak.x` 与 `MWWindowView.m`）：

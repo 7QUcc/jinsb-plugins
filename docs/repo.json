@@ -3,6 +3,17 @@
  "description": "专为 iPhone / iOS 27 打造的实用插件：魅族风右下角自由小窗、jinsb 三重保活、智能低电量省电。",
  "packages": [
   {
+   "id": "com.xiaochen.classicanims",
+   "name": "经典 iOS 18 动画",
+   "version": "1.0.0",
+   "author": "xiaochen",
+   "description": "告别 iOS 26/27 傻快生硬的动画：一键找回 iOS 16-18 优雅舒缓的打开 App 动画、经典壁纸缩放与桌面景深退缩，顺带还原多任务卡片与文件夹丝滑阻尼（零后台耗电，调完实时生效）。",
+   "section": "SpringBoard",
+   "file": "packages/com.xiaochen.classicanims-1.0.0.json",
+   "sha256": "de6a8c19224ac9e7a80f6357eb6cc1801e5478b31ebfdc8768eccf1d5396cb29",
+   "icon": "icons/com.xiaochen.classicanims.png"
+  },
+  {
    "id": "com.xiaochen.flymewindow",
    "name": "魅族自由小窗",
    "version": "1.4.3",
